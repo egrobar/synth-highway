@@ -9,6 +9,21 @@ extends RefCounted
 
 enum Mode { STOPPED, LEAD_IN, PLAYING, PAUSED }
 
+## How the heard time steers the drawn one (2026-12-01, the Windows lag). The audio position arrives in
+## mix-sized chunks, and get_time_since_last_mix() only partly fills the gaps in a browser: in Chromium on
+## the Mac, at a steady 60 fps, some frames did not advance at all and some jumped 64 ms, and a Windows
+## browser mixes in bigger chunks still. Notes drawn at that time stall and jump. So while playing, time
+## runs on the wall clock and is eased toward what the audio says, closing 1 - exp(-dt / CLOCK_EASE_S) of
+## the gap each update (a constant gap is gone in ~0.5 s; frame-to-frame jitter is cut ~10-fold), and
+## snaps to the audio when the two are over CLOCK_SNAP_S apart (the start, a seek, a hitch). Judging
+## reads the same clock: the easing moves it a few ms at most, inside every timing window.
+const CLOCK_EASE_S := 0.15
+const CLOCK_SNAP_S := 0.1
+
+## The eased clock is the Web build's: the desktop game's audio thread fills the gaps between mixes smoothly,
+## so it keeps reading the audio time directly, as it was tuned and calibrated.
+var eased: bool = OS.has_feature("web")
+
 var mode: Mode = Mode.STOPPED
 var manual: bool = false
 ## Player-calibrated seconds, added on top of the driver's reported latency.
@@ -65,16 +80,24 @@ func now() -> float:
 		Mode.LEAD_IN:
 			# Ends on exactly the value playback starts from, so nothing jumps at the handover.
 			t = -float(_lead_in_end_usec - Time.get_ticks_usec()) / 1000000.0 * speed - _total_latency()
+			_wall_usec = Time.get_ticks_usec()  # the eased clock below carries on from here
 		Mode.PLAYING:
 			var wall: int = Time.get_ticks_usec()
+			var dt: float = float(wall - _wall_usec) / 1000000.0
 			if _backing.playing:
-				t = _backing.get_playback_position() + AudioServer.get_time_since_last_mix() * speed - _total_latency()
+				var heard: float = _backing.get_playback_position() + AudioServer.get_time_since_last_mix() * speed - _total_latency()
+				# Eased toward the audio, not set to it (CLOCK_EASE_S): see the constants.
+				var predicted: float = _last + dt * speed
+				if not eased or _last == -INF or _wall_usec == 0 or absf(heard - predicted) > CLOCK_SNAP_S:
+					t = heard
+				else:
+					t = predicted + (heard - predicted) * (1.0 - exp(-dt / CLOCK_EASE_S))
 			elif _last > -INF:
 				# The audio has run out, but the run ends PlaySession.END_TAIL after the last note,
 				# which can be later: with time stuck at the audio's end the run never finished
 				# (Vox Ex Profundis, last note ending 1.4 s before its audio did; 2026-11-11).
 				# Time runs on with the wall clock.
-				t = _last + float(wall - _wall_usec) / 1000000.0 * speed
+				t = _last + dt * speed
 			_wall_usec = wall
 		Mode.PAUSED:
 			return _frozen

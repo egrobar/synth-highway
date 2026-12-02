@@ -58,7 +58,10 @@ const FLOW_SPAN := 100.0
 var chart: Chart
 var judge: Judge
 var clock: SongClock
-var timing := {"samples": 0, "max_stem_gap": 0.0, "max_error": 0.0, "min_step": 1.0e9, "max_step": 0.0}
+## steps: how far the clock moved each frame, counted in bands (2026-12-01, the Windows lag): "still" under 1 ms
+## (the notes stood still that frame), "short" 1-10, "frame" 10-25, "long" 25-50 and "jump" over 50 ms.
+var timing := {"samples": 0, "max_stem_gap": 0.0, "max_error": 0.0, "min_step": 1.0e9, "max_step": 0.0,
+	"steps": {"still": 0, "short": 0, "frame": 0, "long": 0, "jump": 0}}
 
 var _highway: Highway
 var _world: ThemeWorld
@@ -161,6 +164,8 @@ func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, op
 		clock = SongClock.new(_backing, _lead)
 		clock.offset = options.get("offset", 0.0)
 		clock.speed = _speed
+		if options.get("clock_raw", false):
+			clock.eased = false  # --clock-raw: the audio time as read, for an A/B of the eased clock
 	_build_hud()
 	if not _bot_name.is_empty():
 		_build_bot(_bot_name)
@@ -662,6 +667,9 @@ func _record_timing() -> void:
 	timing["max_stem_gap"] = maxf(float(timing["max_stem_gap"]), clock.stem_gap())
 	timing["min_step"] = minf(float(timing["min_step"]), now - _last_now)
 	timing["max_step"] = maxf(float(timing["max_step"]), now - _last_now)
+	var step_ms: float = (now - _last_now) * 1000.0
+	var band: String = "still" if step_ms < 1.0 else ("short" if step_ms < 10.0 else ("frame" if step_ms < 25.0 else ("long" if step_ms < 50.0 else "jump")))
+	timing["steps"][band] = int(timing["steps"][band]) + 1
 	_last_now = now
 	var trace: Array = timing.get_or_add("trace", [])
 	if trace.size() < int(elapsed_real / 5.0) + 1:

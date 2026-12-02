@@ -157,7 +157,7 @@ func _ready() -> void:
 	_parse_args()
 	# Windows browsers (web_windows.gd): before any world is built, the bufferData hook that keeps skinned
 	# meshes off ANGLE's per-draw copy. A no-op everywhere else.
-	WebWindows.setup(_options)
+	WebWindows.setup(_options, self)
 	if _options.has("save"):
 		SaveData.path = "user://" + str(_options["save"])
 	_save = SaveData.load_or_new()
@@ -233,9 +233,22 @@ func _ready() -> void:
 
 
 func _parse_args() -> void:
-	for arg: String in OS.get_cmdline_user_args():
+	for arg: String in OS.get_cmdline_user_args() + _web_test_args():
 		var parts: PackedStringArray = arg.trim_prefix("--").split("=", true, 1)
 		_options[parts[0]] = parts[1] if parts.size() > 1 else true
+
+
+## A browser has no command line, so a page served from THIS machine takes the same options from its URL
+## (2026-12-01, measuring the Windows lag in a real browser): index.html?args=--bot=perfect+--song=<id>.
+## Anywhere else, the released game on WASD Engine included, the query is never read.
+static func _web_test_args() -> PackedStringArray:
+	if not OS.has_feature("web") or not ClassDB.class_exists("JavaScriptBridge"):
+		return PackedStringArray()
+	var host := str(JavaScriptBridge.eval("location.hostname", true))
+	if host not in ["localhost", "127.0.0.1"]:
+		return PackedStringArray()
+	var query := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('args') || ''", true))
+	return query.split(" ", false)
 
 
 func _load_regions() -> void:
@@ -1314,6 +1327,8 @@ func _start_run(song: Dictionary, battle: Dictionary = {}) -> void:
 		options["speed"] = PRACTICE_SPEEDS[_practice_step]
 	if _options.has("bot"):
 		options["bot"] = str(_options["bot"])
+	if _options.has("clock-raw"):
+		options["clock_raw"] = true
 	if _options.has("fast"):
 		options["manual"] = true
 	if _battle_racing:

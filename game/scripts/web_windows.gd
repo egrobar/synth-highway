@@ -3,8 +3,8 @@
 ## Every browser on Windows (Chrome, Edge, Firefox) draws WebGL through ANGLE on Direct3D 11, and Godot
 ## 4.7.2's Compatibility renderer (the Web build's) has paths that cost next to nothing in a Mac or Linux
 ## browser and a great deal there. The upstream fixes are all after 4.7.2, the latest release, so this file
-## steers round the two this game meets, in Windows browsers only: the Mac's web look and the desktop game
-## are unchanged.
+## steers round the two this game meets, and caps the pixels it draws (3, below), in Windows browsers only:
+## the Mac's web look and the desktop game are unchanged.
 ##
 ## 1. MSAA (project.godot: 4x) with anything that reads the depth buffer: here SSAO, which the high-detail
 ##    stack (Settings.high_graphics, on by default) turns on. Each frame the multisampled depth AND stencil
@@ -22,8 +22,8 @@
 ##    allocation shaped like those (ARRAY_BUFFER, size only, no data, DYNAMIC_DRAW) asks for DYNAMIC_COPY.
 ##    The 2D ninepatch buffer (256 bytes, written by the CPU) is the only other allocation of that shape, and
 ##    the 1 KB floor leaves it alone.
-## (The third, a 3D render scale under 1.0, stretches the stencil on the CPU every frame, #119317: this game
-## never lowers it. Keep it that way on the Web.)
+## A 3D render scale under 1.0 stretches the stencil on the CPU every frame there (#119317): this game never
+## lowers it, and 3 (below) cuts pixels without it. Keep it that way on the Web.
 ##
 ## Testing on the Mac: --web-windows, or ?web-windows on a page served from localhost, takes the Windows path
 ## in any browser, so the look and the hook can be checked here. The speed-up itself only shows on Windows.
@@ -78,6 +78,46 @@ const URL_FLAG_JS := """
 })()
 """
 
+## 3. Pixels (2026-12-01, after v13: "still lagging. not as bad as before but still a lot", yet smooth when
+##    the same PC played it in a small side panel, with ~4 ms of main-thread work a frame): the GPU's per-pixel
+##    work is what is left. Godot sizes the canvas from window.devicePixelRatio, read live every frame
+##    (library_godot_display.js updateSize), so DPR_JS caps the pixels it is told about: the canvas is drawn at
+##    most BUDGETS[level] pixels and the browser stretches it to the window, which costs the GPU next to nothing.
+##    Lowering Godot's own 3D render scale instead would hit #119317 (a scaled stencil copy on the CPU every
+##    frame). Input maps by the canvas's real size against its CSS size, so clicks stay where they land.
+##    The Governor starts at the game's design size (1600x900) and steps down, a level at a time, while the
+##    frames run under ~50 fps: fewer pixels, then 2x MSAA, then none. A step is kept for the next visit
+##    (user://web_quality.cfg); it never steps back up within a visit, so it cannot oscillate.
+
+## The JavaScript side of 3: window.devicePixelRatio, capped so the canvas holds at most
+## window.__synthPixelBudget pixels (0: uncapped). Idempotent.
+const DPR_JS := """
+(function () {
+	if (window.__synthDpr) { return 'already'; }
+	var desc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')
+		|| Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'devicePixelRatio');
+	if (!desc || !desc.get) { return 'no devicePixelRatio accessor'; }
+	var real = desc.get;
+	window.__synthPixelBudget = 0;
+	Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function () {
+		var r = real.call(window) || 1;
+		var b = window.__synthPixelBudget;
+		if (!b) { return r; }
+		var css = Math.max(1, window.innerWidth * window.innerHeight);
+		return Math.max(0.35, Math.min(r, Math.sqrt(b / css)));
+	} });
+	window.__synthDpr = function () { return [real.call(window), window.devicePixelRatio, window.innerWidth, window.innerHeight]; };
+	return 'installed';
+})()
+"""
+
+## The Governor's levels: the most canvas pixels, and the MSAA drawn at them. Level 0 is the game's design
+## size, 1600x900, at the project's 4x MSAA.
+const BUDGETS: Array[int] = [1440000, 1000000, 1000000, 640000, 640000, 400000]
+const MSAA: Array[int] = [Viewport.MSAA_4X, Viewport.MSAA_4X, Viewport.MSAA_2X, Viewport.MSAA_2X, Viewport.MSAA_DISABLED,
+	Viewport.MSAA_DISABLED]
+const LEVEL_FILE := "user://web_quality.cfg"
+
 static var _forced := false
 static var _installed := false
 
@@ -88,8 +128,10 @@ static func active() -> bool:
 	return OS.has_feature("web") and (_forced or OS.has_feature("web_windows"))
 
 
-## Call first thing in main._ready with the parsed user args, before any world is built.
-static func setup(options: Dictionary) -> void:
+## Call first thing in main._ready with the parsed user args, before any world is built. `host` gets the
+## Governor (3). Test options: --web-windows (the Windows path anywhere), --web-level=N (start at level N),
+## --web-slow-ms=X (step down while the median frame is over X ms; 20 by default).
+static func setup(options: Dictionary, host: Node) -> void:
 	if not OS.has_feature("web") or _installed or not ClassDB.class_exists("JavaScriptBridge"):
 		return
 	_forced = options.has("web-windows") or bool(JavaScriptBridge.eval(URL_FLAG_JS, true))
@@ -98,8 +140,67 @@ static func setup(options: Dictionary) -> void:
 	_installed = true
 	var hook := str(JavaScriptBridge.eval(BUFFER_HINTS_JS, true))
 	var gpu := str(JavaScriptBridge.eval(RENDERER_JS, true))
-	print("[web-windows] %s; SSAO off, skinned buffers DYNAMIC_COPY (%s); GPU: %s"
-		% ["forced for a test" if _forced and not OS.has_feature("web_windows") else "Windows browser", hook, gpu])
+	var dpr := str(JavaScriptBridge.eval(DPR_JS, true))
+	print("[web-windows] %s; SSAO off, skinned buffers DYNAMIC_COPY (%s), pixel cap (%s); GPU: %s"
+		% ["forced for a test" if _forced and not OS.has_feature("web_windows") else "Windows browser", hook, dpr, gpu])
+	var governor := Governor.new()
+	governor.name = "WebWindowsGovernor"
+	governor.slow_ms = float(options.get("web-slow-ms", 20.0))
+	governor.start_level = int(options.get("web-level", -1))
+	host.add_child(governor)
+
+
+## Watches the frame times and steps the pixel budget and MSAA down while the game runs slowly (3).
+class Governor:
+	extends Node
+
+	## A median frame over this (ms) is slow: under ~50 fps.
+	var slow_ms := 20.0
+	## -1: the level saved from the last visit, else 0.
+	var start_level := -1
+	var level := 0
+	var _intervals: PackedFloat32Array = PackedFloat32Array()
+	var _last_usec := 0
+	var _cooldown_until_usec := 0
+
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		var saved := ConfigFile.new()
+		var from_file := 0
+		if saved.load(LEVEL_FILE) == OK:
+			from_file = int(saved.get_value("web", "level", 0))
+		apply(clampi(start_level if start_level >= 0 else from_file, 0, BUDGETS.size() - 1), "start")
+
+	func apply(new_level: int, why: String) -> void:
+		level = new_level
+		JavaScriptBridge.eval("window.__synthPixelBudget = %d" % BUDGETS[level], true)
+		get_viewport().msaa_3d = MSAA[level] as Viewport.MSAA
+		_intervals.clear()
+		# The canvas and its buffers are rebuilt on the next frame: let that frame pass before judging again.
+		_cooldown_until_usec = Time.get_ticks_usec() + 2000000
+		print("[web-windows] level %d (%s): at most %d pixels, MSAA %s; canvas %s"
+			% [level, why, BUDGETS[level], ["off", "2x", "4x", "8x"][MSAA[level]],
+			str(JavaScriptBridge.eval("window.__synthDpr ? JSON.stringify(window.__synthDpr()) : ''", true))])
+
+	func _process(_delta: float) -> void:
+		# The wall clock, not delta: on the Web delta is smoothed (a 250 ms frame reads as ~120 ms).
+		var now := Time.get_ticks_usec()
+		var gap := float(now - _last_usec) / 1000.0
+		_last_usec = now
+		if now < _cooldown_until_usec or gap <= 0.0 or gap > 250.0:
+			return  # a fresh level, the first frame, or a hitch or a hidden tab: not a measure of steady speed
+		_intervals.append(gap)
+		if _intervals.size() < 90:
+			return
+		var sorted := _intervals.duplicate()
+		sorted.sort()
+		var median := sorted[sorted.size() >> 1]
+		_intervals.clear()
+		if median > slow_ms and level < BUDGETS.size() - 1:
+			apply(level + 1, "median frame %.1f ms" % median)
+			var cfg := ConfigFile.new()
+			cfg.set_value("web", "level", level)
+			cfg.save(LEVEL_FILE)
 
 
 ## How many skinned-mesh buffers the hook has changed so far (-1 where it is not installed). For tests.

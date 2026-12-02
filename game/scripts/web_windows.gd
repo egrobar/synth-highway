@@ -87,7 +87,9 @@ const URL_FLAG_JS := """
 ##    frame). Input maps by the canvas's real size against its CSS size, so clicks stay where they land.
 ##    The Governor starts at the game's design size (1600x900) and steps down, a level at a time, while the
 ##    frames run under ~50 fps: fewer pixels, then 2x MSAA, then none. A step is kept for the next visit
-##    (user://web_quality.cfg); it never steps back up within a visit, so it cannot oscillate.
+##    (user://web_quality.cfg). A step that does not make the frames faster is undone and the stepping stops
+##    for the visit (a browser capping its own frame rate, Chrome's Energy saver at 30 fps, is not helped by
+##    fewer pixels), so it never blurs the game for nothing and cannot oscillate.
 
 ## The JavaScript side of 3: window.devicePixelRatio, capped so the canvas holds at most
 ## window.__synthPixelBudget pixels (0: uncapped). Idempotent.
@@ -159,6 +161,15 @@ class Governor:
 	## -1: the level saved from the last visit, else 0.
 	var start_level := -1
 	var level := 0
+	## A step on trial (2026-12-01, Evan: the lag "is chrome only edge is fine"): a browser that caps the frame
+	## rate itself, as Chrome's Energy saver does at 30 fps, reads as slow at every level, and stepping down
+	## would only blur the game. So each step must speed the frames up by at least STEP_GAIN, or it is undone
+	## and the Governor stops for this visit. _trial_from is the level stepped down from (-1: none on trial),
+	## _trial_median its median frame. Only a step that helped is saved for the next visit.
+	const STEP_GAIN := 0.1
+	var settled := false
+	var _trial_from := -1
+	var _trial_median := 0.0
 	var _intervals: PackedFloat32Array = PackedFloat32Array()
 	var _last_usec := 0
 	var _cooldown_until_usec := 0
@@ -196,11 +207,29 @@ class Governor:
 		sorted.sort()
 		var median := sorted[sorted.size() >> 1]
 		_intervals.clear()
+		if _trial_from >= 0:
+			if median > _trial_median * (1.0 - STEP_GAIN):
+				# Fewer pixels did not make the frames faster: the GPU is not what holds them back.
+				var from := _trial_from
+				_trial_from = -1
+				settled = true
+				apply(from, "level %d did not help (%.1f -> %.1f ms): the frame rate is capped elsewhere" % [level,
+					_trial_median, median])
+				_save(from)
+				return
+			_trial_from = -1
+			_save(level)
+		if settled:
+			return
 		if median > slow_ms and level < BUDGETS.size() - 1:
+			_trial_from = level
+			_trial_median = median
 			apply(level + 1, "median frame %.1f ms" % median)
-			var cfg := ConfigFile.new()
-			cfg.set_value("web", "level", level)
-			cfg.save(LEVEL_FILE)
+
+	func _save(saved_level: int) -> void:
+		var cfg := ConfigFile.new()
+		cfg.set_value("web", "level", saved_level)
+		cfg.save(LEVEL_FILE)
 
 
 ## How many skinned-mesh buffers the hook has changed so far (-1 where it is not installed). For tests.

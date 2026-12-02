@@ -31,6 +31,8 @@ extends Node3D
 ## _steady_shader_variants() keeps every object's lighting variant fixed, and a ShaderWarmup compiles
 ## the world's shaders a few a frame off screen, showing each prop once its shaders are ready.
 
+const WebWindows = preload("res://scripts/web_windows.gd")
+
 ## How much faster the scenery runs at full heat. Scenery only: the notes never speed up.
 const HEAT_SPEED := 0.3
 const ROAD_TILE := 10.0
@@ -648,7 +650,9 @@ func _heavy_rendering(env: Environment, light: DirectionalLight3D, p: Dictionary
 	light.shadow_blur = 1.6
 	light.shadow_bias = 0.04
 	light.shadow_normal_bias = 1.2
-	env.ssao_enabled = true
+	# Not in a Windows browser (web_windows.gd): there SSAO with the project's MSAA copies the stencil on
+	# the CPU every frame, which made the game unplayable.
+	env.ssao_enabled = not WebWindows.active()
 	env.ssao_radius = 1.4
 	env.ssao_intensity = float(p.get("ao", 2.2))
 	env.ssao_power = 1.6

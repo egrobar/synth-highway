@@ -51,6 +51,8 @@ extends Node
 
 enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO }
 
+const WebWindows = preload("res://scripts/web_windows.gd")
+
 ## P on the route steps through these: off, then practice at each speed.
 const PRACTICE_SPEEDS: Array[float] = [0.0, 1.0, 0.85, 0.7]
 const SETTING_ROWS: Array[String] = ["music", "effects", "note_speed", "letters", "motion", "graphics", "fullscreen", "timing"]
@@ -153,6 +155,9 @@ var _map_back: Callable
 
 func _ready() -> void:
 	_parse_args()
+	# Windows browsers (web_windows.gd): before any world is built, the bufferData hook that keeps skinned
+	# meshes off ANGLE's per-draw copy. A no-op everywhere else.
+	WebWindows.setup(_options)
 	if _options.has("save"):
 		SaveData.path = "user://" + str(_options["save"])
 	_save = SaveData.load_or_new()

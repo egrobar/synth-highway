@@ -166,6 +166,8 @@ func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, op
 		clock.speed = _speed
 		if options.get("clock_raw", false):
 			clock.eased = false  # --clock-raw: the audio time as read, for an A/B of the eased clock
+	# Read before the HUD is built: a practice battle's tag sits elsewhere (_build_hud).
+	_battle = options.get("battle", false)
 	_build_hud()
 	if not _bot_name.is_empty():
 		_build_bot(_bot_name)
@@ -810,8 +812,18 @@ func _build_hud() -> void:
 		var tag_text: String = "PRACTICE   ·   no fail, not scored"
 		if _speed < 0.999:
 			tag_text = "PRACTICE   ·   %d%% speed   ·   no fail, not scored" % int(round(_speed * 100.0))
+		if _battle:
+			# A practice battle still races for the highest score; only running out of gas is off. Its
+			# tag goes along the bottom: the top centre is the rivals' panels (RivalBar).
+			tag_text = "PRACTICE RACE   ·   %s   ·   nobody runs out of gas" % (
+				("%d%% speed" % int(round(_speed * 100.0))) if _speed < 0.999 else "full speed")
 		var tag := Ui.label(tag_text, 22, Ui.WARM, HORIZONTAL_ALIGNMENT_CENTER)
-		Ui.anchor(tag, 0.0, 0.0, 1.0, 0.0, 0, 22, 0, 52, HORIZONTAL_ALIGNMENT_CENTER)
+		if _battle:
+			tag.add_theme_constant_override("outline_size", 6)
+			tag.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+			Ui.anchor(tag, 0.0, 1.0, 1.0, 1.0, 0, -46, 0, -16, HORIZONTAL_ALIGNMENT_CENTER)
+		else:
+			Ui.anchor(tag, 0.0, 0.0, 1.0, 0.0, 0, 22, 0, 52, HORIZONTAL_ALIGNMENT_CENTER)
 		_hud.add_child(tag)
 
 	_center_label = Ui.heading("", 120, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)

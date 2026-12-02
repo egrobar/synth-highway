@@ -17,7 +17,7 @@ extends Node3D
 ## struck together: a raised white bar joins the chord's notes across the lanes, each head stands
 ## taller (in its own finger colour) on a white halo plate, and the halos and the bar shimmer
 ## together (steady with Settings.motion off). White is the one colour no other cue uses: fingers
-## are violet, yellow, green, cyan and pink, sharps orange, a miss dark red, and the faint beat and
+## are purple, yellow, green, blue and pink, sharps orange, a miss dark red, and the faint beat and
 ## bar lines that also cross the road are flat, full-width and cream. Missing any note of a chord
 ## greys its bar; hitting every note sets off a wide white flash, a ring and a fountain of sparks
 ## across the chord, on top of each note's own burst.

@@ -18,17 +18,20 @@ const ROLL_SECONDS := 1.6
 
 ## id -> name (as shown), kind ("attack" or "boost"), seconds it lasts (0: at once), tier (0 mild,
 ## 1 middling, 2 strong) and what it does, in a line.
+## Made stronger on 2026-12-02 (Evan: "items can be more impactful generally"): every timed item lasts
+## longer, the shakes, sways, fog and blackout are heavier (ItemEffects, Stage), a Gas Leak takes a third,
+## Nitro triples, and a hit announces itself across the middle of the screen (ItemEffects.announce).
 const ITEMS := {
-	"paint": {"name": "PAINT BOMB", "kind": "attack", "seconds": 8.0, "tier": 0, "line": "Their notes take random colours"},
-	"quake": {"name": "EARTHQUAKE", "kind": "attack", "seconds": 6.0, "tier": 1, "line": "Their road shakes and bumps"},
-	"disco": {"name": "DISCO BALL", "kind": "attack", "seconds": 8.0, "tier": 0, "line": "A disco ball lights up their road"},
-	"fog": {"name": "FOG BANK", "kind": "attack", "seconds": 8.0, "tier": 1, "line": "Their notes come out of the fog late"},
-	"turbo": {"name": "TURBO", "kind": "attack", "seconds": 8.0, "tier": 2, "line": "Their notes come twice as fast"},
-	"blackout": {"name": "BLACKOUT", "kind": "attack", "seconds": 6.0, "tier": 2, "line": "Their lights go out"},
-	"wobble": {"name": "WOBBLE", "kind": "attack", "seconds": 8.0, "tier": 0, "line": "Their road sways like a ship"},
-	"leak": {"name": "GAS LEAK", "kind": "attack", "seconds": 0.0, "tier": 2, "line": "Drains a quarter of their gas"},
-	"nitro": {"name": "NITRO", "kind": "boost", "seconds": 8.0, "tier": 1, "line": "Double points"},
-	"shield": {"name": "SHIELD", "kind": "boost", "seconds": 20.0, "tier": 0, "line": "Blocks the next attack"},
+	"paint": {"name": "PAINT BOMB", "kind": "attack", "seconds": 11.0, "tier": 0, "line": "Their notes take random colours"},
+	"quake": {"name": "EARTHQUAKE", "kind": "attack", "seconds": 8.0, "tier": 1, "line": "Their road shakes and bumps"},
+	"disco": {"name": "DISCO BALL", "kind": "attack", "seconds": 11.0, "tier": 0, "line": "A disco ball lights up their road"},
+	"fog": {"name": "FOG BANK", "kind": "attack", "seconds": 10.0, "tier": 1, "line": "Their notes come out of the fog late"},
+	"turbo": {"name": "TURBO", "kind": "attack", "seconds": 10.0, "tier": 2, "line": "Their notes come twice as fast"},
+	"blackout": {"name": "BLACKOUT", "kind": "attack", "seconds": 8.0, "tier": 2, "line": "Their lights go out"},
+	"wobble": {"name": "WOBBLE", "kind": "attack", "seconds": 11.0, "tier": 0, "line": "Their road sways like a ship"},
+	"leak": {"name": "GAS LEAK", "kind": "attack", "seconds": 0.0, "tier": 2, "line": "Drains a third of their gas"},
+	"nitro": {"name": "NITRO", "kind": "boost", "seconds": 10.0, "tier": 1, "line": "Triple points"},
+	"shield": {"name": "SHIELD", "kind": "boost", "seconds": 30.0, "tier": 0, "line": "Blocks the next attack"},
 }
 
 static var _icons: Dictionary = {}

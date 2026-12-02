@@ -16,6 +16,10 @@ extends Node
 ##   4. RESULTS: the standings, once every racer has finished, run out of gas, or left. Every peer
 ##      gets every finish and sorts the same standings itself.
 ## Battle runs never touch the save (no bests, no clears), like practice runs.
+## Practice battles (Evan, 2026-12-02: "you cant pick practice mode so you cant just play without someone
+## dying. should have parity with main mode"): the host sets practice_speed in the lobby, as P sets it on
+## the route (off, 100%, 85%, 70%). It goes with the race to everyone: nobody can run out of gas, and
+## everyone's song plays at that speed, so the shared start moment still lines every racer up.
 ##
 ## Transports, as in No Refunds' net.gd:
 ##   "wasd": a WASD Engine player-hosted lobby (WebRTC; the Web build, or a WASD test run).
@@ -51,6 +55,8 @@ var transport: String = ""
 ## The WASD lobby code, or on LAN the host's address for friends to type.
 var lobby_code: String = ""
 var difficulty: String = "normal"
+## 0 for a scored race; else a practice race at this speed (1.0, 0.85, 0.7): the host's choice.
+var practice_speed: float = 0.0
 ## peer id -> {"name", "suggestion"}: the host's, copied to every peer.
 var roster: Dictionary = {}
 ## The race on: {"song", "level", "suggestions", "zero" (host usec), "racers" (peer ids)}.
@@ -372,6 +378,7 @@ func _reset() -> void:
 	phase = Phase.NONE
 	transport = ""
 	lobby_code = ""
+	practice_speed = 0.0
 	roster.clear()
 	race.clear()
 	live.clear()
@@ -422,13 +429,14 @@ func _unique_name(name: String, id: int) -> String:
 
 
 func _push_lobby() -> void:
-	_set_lobby.rpc(roster, difficulty, int(phase))
+	_set_lobby.rpc(roster, difficulty, int(phase), practice_speed)
 
 
 @rpc("authority", "call_local", "reliable")
-func _set_lobby(new_roster: Dictionary, level: String, host_phase: int) -> void:
+func _set_lobby(new_roster: Dictionary, level: String, host_phase: int, speed: float = 0.0) -> void:
 	roster = new_roster
 	difficulty = level
+	practice_speed = speed
 	# A player who joins mid-race waits in the lobby for the next one.
 	if not is_host() and host_phase == Phase.LOBBY and phase != Phase.RACING:
 		phase = Phase.LOBBY
@@ -482,6 +490,13 @@ func set_difficulty(level: String) -> void:
 		_push_lobby()
 
 
+## Host: a practice race at `speed` (0 turns practice off), for everyone.
+func set_practice(speed: float) -> void:
+	if is_host() and phase == Phase.LOBBY:
+		practice_speed = speed
+		_push_lobby()
+
+
 func suggest(song_id: String) -> void:
 	if phase != Phase.LOBBY:
 		return
@@ -529,14 +544,15 @@ func draw() -> void:
 	var zero: int = Time.get_ticks_usec() + int((REVEAL_SECONDS + LEAD_SECONDS) * 1000000.0)
 	if transport == "wasd" and _wasd():
 		_wasd().set_lobby({"locked": true})
-	_begin.rpc(song_id, level, pool, zero, roster.keys())
+	_begin.rpc(song_id, level, pool, zero, roster.keys(), practice_speed)
 
 
+## `speed`: the race's practice speed, 0 for a scored race (practice_speed when it was drawn).
 @rpc("authority", "call_local", "reliable")
-func _begin(song_id: String, level: String, pool: Array, zero_host: int, racers: Array) -> void:
+func _begin(song_id: String, level: String, pool: Array, zero_host: int, racers: Array, speed: float = 0.0) -> void:
 	if not racers.has(me()):
 		return  # joined after the draw: the next race
-	race = {"song": song_id, "level": level, "suggestions": pool, "zero": zero_host, "racers": racers}
+	race = {"song": song_id, "level": level, "suggestions": pool, "zero": zero_host, "racers": racers, "speed": speed}
 	live.clear()
 	results.clear()
 	for id: int in racers:

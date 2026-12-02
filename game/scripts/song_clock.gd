@@ -60,6 +60,28 @@ func start(lead_in: float) -> void:
 	mode = Mode.LEAD_IN
 
 
+## Starts the stems at song time `position`, now: the battle spectator joins a run already under way
+## (BattleSpectate). A position before 0 waits out the rest of the lead-in, as start() does.
+func start_from(position: float) -> void:
+	if manual:
+		_last = -INF
+		_manual_now = position
+		mode = Mode.PLAYING
+		return
+	if position < 0.0:
+		start(-position / speed)
+		return
+	# Seeded, so now() has a time even if the stems end at once (joined in the run's last seconds,
+	# after the audio but before the run ends): it then runs on with the wall clock.
+	_last = position - _total_latency()
+	_wall_usec = Time.get_ticks_usec()
+	AudioServer.lock()
+	_backing.play(position)
+	_lead.play(position)
+	AudioServer.unlock()
+	mode = Mode.PLAYING
+
+
 ## Call once per frame. Hands over from the silent lead-in to the audio.
 func update() -> void:
 	if not manual and mode == Mode.LEAD_IN and Time.get_ticks_usec() >= _lead_in_end_usec:

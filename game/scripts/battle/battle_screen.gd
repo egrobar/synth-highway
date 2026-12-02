@@ -16,7 +16,8 @@ extends Control
 ##   connect   {"kind", "online": bool, "lan": bool, "input": ""|"code"|"address", "busy": bool, "message"}
 ##   lobby     {"kind", "code" (Copy / C puts it on the clipboard: copy_code), "transport",
 ##              "slots": [{"empty", "name", "host", "me", "suggestion"}],
-##              "difficulty", "is_host", "can_draw", "draw_note", "ping": int, "message"}
+##              "difficulty", "practice": {"on": bool, "text"} (the host's P, for everyone),
+##              "is_host", "can_draw", "draw_note", "ping": int, "message"}
 ##   standings {"kind", "final": bool, "headline", "rows": [{"place", "name", "score", "detail", "me",
 ##              "dim"}], "is_host"}
 
@@ -190,7 +191,8 @@ func _draw_lobby(model: Dictionary) -> void:
 		var level: String = LEVELS[i]
 		var on: bool = level == str(model.get("difficulty", "normal"))
 		var pill := Ui.card(on)
-		var px: float = -270.0 + i * 186.0
+		# Left of centre, with Practice to their right (it was centred before Practice came, 2026-12-02).
+		var px: float = -500.0 + i * 186.0
 		Ui.anchor(pill, 0.5, 0.0, 0.5, 0.0, px, 520, px + 170, 574)
 		if is_host:
 			_clickable(pill, "difficulty", level)
@@ -202,6 +204,25 @@ func _draw_lobby(model: Dictionary) -> void:
 		var text := Ui.heading(level.to_upper(), 28, Ui.ACCENT if on else Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 		Ui.anchor(text, 0.0, 0.0, 1.0, 1.0, 0, 8, 0, -8, HORIZONTAL_ALIGNMENT_CENTER)
 		pill.add_child(text)
+	# Practice, as on the route: no one runs out of gas, at the speed it names. The host's P steps it.
+	var practice: Dictionary = model.get("practice", {"on": false, "text": "off"})
+	var practising: bool = bool(practice.get("on", false))
+	var practice_pill := Ui.card(practising, Ui.WARM)
+	Ui.anchor(practice_pill, 0.5, 0.0, 0.5, 0.0, 80, 520, 500, 574)
+	if is_host:
+		_clickable(practice_pill, "practice")
+	else:
+		practice_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(practice_pill)
+	var practice_key := Ui.caption("P" if is_host else "", 22, Ui.ACCENT)
+	practice_key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	Ui.anchor(practice_key, 0.0, 0.0, 0.0, 1.0, 18, 0, 50, 0)
+	practice_pill.add_child(practice_key)
+	var practice_text := Ui.heading("PRACTICE  ·  %s" % str(practice.get("text", "off")).to_upper(), 26,
+		Ui.WARM if practising else Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	Ui.shrink_to_fit(practice_text, 340.0, 16)
+	Ui.anchor(practice_text, 0.0, 0.0, 1.0, 1.0, 40, 8, -20, -8, HORIZONTAL_ALIGNMENT_CENTER)
+	practice_pill.add_child(practice_text)
 	var buttons: Array = [["S", "Change your song" if bool(model.get("picked", false)) else "Pick your song", "suggest"]]
 	if is_host:
 		# While it can't draw it says what it is waiting for, so the next step is on the button itself.
@@ -237,7 +258,7 @@ func _draw_lobby(model: Dictionary) -> void:
 		var ping_label := Ui.caption("ping %d ms" % ping, 20, Ui.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 		Ui.anchor(ping_label, 1.0, 0.0, 1.0, 0.0, -260, 24, -30, 48, HORIZONTAL_ALIGNMENT_RIGHT)
 		_content.add_child(ping_label)
-	_hint(("S  pick your song        TAB  difficulty        ENTER  draw        C  copy code        ESC  leave") if is_host
+	_hint(("S  pick your song        TAB  difficulty        P  practice        ENTER  draw        C  copy code        ESC  leave") if is_host
 		else "S  pick your song        C  copy code        ESC  leave")
 
 

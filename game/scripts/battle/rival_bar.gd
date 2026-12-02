@@ -251,7 +251,12 @@ func _update_panel(p: Dictionary, row: Dictionary, place: int, my_score: int, ta
 	var slot: int = _order.find(int(row["peer"]))
 	_set_text(p["key_text"], str(slot + 1) if slot >= 0 and slot < 3 else "")
 	(p["key_chip"] as Control).visible = slot >= 0 and slot < 3 and state == Battle.STATE_DRIVING
-	(p["key_chip"] as Control).modulate.a = 1.0 if aiming else 0.45
+	# Holding an attack, the chips grow and pulse, so the eye goes from the item to the keys up here
+	# (the item slot lists the same keys and names: ItemSlot.set_targets).
+	var chip: Control = p["key_chip"]
+	chip.modulate.a = 1.0 if aiming else 0.45
+	chip.pivot_offset = chip.size * 0.5
+	chip.scale = Vector2.ONE * ((1.4 + 0.12 * sin(float(Time.get_ticks_msec()) / 1000.0 * 7.0)) if aiming else 1.0)
 	var badge: TextureRect = p["badge"]
 	var item: String = str(p["item"])
 	p["item_left"] = maxf(float(p["item_left"]) - delta, 0.0)
@@ -295,6 +300,18 @@ func target_peer(index: int) -> int:
 	var peer: int = _order[mini(index, _order.size() - 1)]
 	var entry: Dictionary = Battle.live.get(peer, {})
 	return peer if int(entry.get("state", Battle.STATE_LEFT)) == Battle.STATE_DRIVING else 0
+
+
+## What each item key sends to, for the item slot: [[key text, short name, still racing], ...] for
+## the panels left to right (at most three).
+func targets() -> Array:
+	var out: Array = []
+	for i: int in mini(_order.size(), 3):
+		var peer: int = _order[i]
+		var entry: Dictionary = Battle.live.get(peer, {})
+		out.append([str(i + 1), short_name(Battle.name_of(peer)),
+			int(entry.get("state", Battle.STATE_LEFT)) == Battle.STATE_DRIVING])
+	return out
 
 
 ## An item is hitting this rival: its icon on their panel for its time (a moment for one at once).

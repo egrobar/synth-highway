@@ -79,15 +79,17 @@ func _process(delta: float) -> void:
 		_quake_left -= delta
 		_quake_time += delta
 		var fade: float = clampf(_quake_left / 0.5, 0.0, 1.0) * size
-		offset += Vector3(_jolt_rng.randf_range(-1.0, 1.0) * 0.16, absf(sin(_quake_time * 10.5)) * 0.5
-			+ _jolt_rng.randf_range(-1.0, 1.0) * 0.06, 0.0) * fade
-		roll += sin(_quake_time * 21.0) * 0.03 * fade
+		# Heavier since 2026-12-02 ("items can be more impactful"): was 0.16 / 0.5 / 0.06 and a 0.03 roll.
+		offset += Vector3(_jolt_rng.randf_range(-1.0, 1.0) * 0.28, absf(sin(_quake_time * 10.5)) * 0.8
+			+ _jolt_rng.randf_range(-1.0, 1.0) * 0.1, 0.0) * fade
+		roll += sin(_quake_time * 21.0) * 0.05 * fade
 	if _wobble_left > 0.0:
 		_wobble_left -= delta
 		_wobble_time += delta
 		var sway: float = clampf(_wobble_left / 0.5, 0.0, 1.0) * clampf(_wobble_time / 0.5, 0.0, 1.0) * size
-		offset.x += sin(_wobble_time * 1.4) * 1.7 * sway
-		roll += sin(_wobble_time * 1.9) * deg_to_rad(9.0) * sway
+		# Wider since 2026-12-02: was 1.7 across and a 9 degree roll.
+		offset.x += sin(_wobble_time * 1.4) * 2.5 * sway
+		roll += sin(_wobble_time * 1.9) * deg_to_rad(13.0) * sway
 	camera.look_at_from_position(CAMERA_POSITION + offset, CAMERA_TARGET + Vector3(offset.x * 0.5, 0.0, 0.0))
 	if roll != 0.0:
 		camera.rotate_object_local(Vector3(0.0, 0.0, 1.0), roll)

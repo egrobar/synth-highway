@@ -31,6 +31,8 @@ extends Node
 ## Items (scripts/battle/items.gd): a box every 50 in a streak and for each power chord struck whole,
 ## rolled stronger the further behind you are; 1, 2 or 3 sends an attack to that rival's panel or uses
 ## a boost (ItemSlot, ItemEffects, Battle.send_item). In automatic test races the bot fires its items.
+## Out of gas while others still drive, you watch one of them full screen and hear their run
+## (BattleSpectate, Screen.SPECTATE) until nobody is left driving, then the standings.
 ##
 ## Options for automated checks, passed after "--" on the command line:
 ##   --bot=perfect|tapper|sloppy|afk  --song=<id>  --difficulty=easy|normal|hard
@@ -49,7 +51,7 @@ extends Node
 ##                          suggest a song by itself, and as host draw once PLAYERS (2) are in;
 ##                          a bot plays the race. A WASD multiplayer test run does this on its own.
 
-enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO }
+enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO, SPECTATE }
 
 const WebWindows = preload("res://scripts/web_windows.gd")
 
@@ -126,6 +128,14 @@ var _battle_pick: bool = false
 ## This run is a battle race.
 var _battle_racing: bool = false
 var _rival_bar: RivalBar
+## Watching a rival after running out of gas (BattleSpectate), and the race it needs: the chart, its
+## level and region, song time 0 on this computer's clock, and the race's speed.
+var _spectate: BattleSpectate
+var _race_chart_path: String = ""
+var _race_level: String = "normal"
+var _race_theme: String = ""
+var _race_zero_usec: int = 0
+var _race_speed: float = 1.0
 ## Battle items (BattleItems) in this run: your slot, what hits your road, the race's power chords
 ## (each struck whole earns a box, once) and a dice for the boxes.
 var _item_slot: ItemSlot
@@ -383,6 +393,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		Screen.PLAYING:
 			if _battle_racing:
 				_item_key(code)
+		Screen.SPECTATE:
+			_spectate_key(code)
 		Screen.SETTINGS:
 			_settings_key(code)
 		Screen.CALIBRATE:
@@ -422,6 +434,9 @@ func _clear_ui() -> void:
 	_map = null
 	_toast = null
 	_battle_screen = null
+	if _spectate:
+		_spectate.queue_free()
+		_spectate = null
 	_rival_bar = null
 	_item_slot = null
 	_item_effects = null
@@ -1333,6 +1348,11 @@ func _start_run(song: Dictionary, battle: Dictionary = {}) -> void:
 		options["manual"] = true
 	if _battle_racing:
 		options["battle"] = true
+		# A practice battle (the host's P in the lobby): nobody runs out of gas, everyone at one speed.
+		var race_speed: float = float(Battle.race.get("speed", 0.0))
+		if race_speed > 0.0:
+			options["practice"] = true
+			options["speed"] = race_speed
 		# However long the draw and the world took here, the song starts at the race's moment.
 		options["lead_in"] = maxf(float(int(battle["zero"]) - Time.get_ticks_usec()) / 1000000.0, 0.5)
 		if _options.has("battle-bot") or Battle.auto:
@@ -1345,6 +1365,11 @@ func _start_run(song: Dictionary, battle: Dictionary = {}) -> void:
 		_session.judge.note_hit.connect(func(n: Chart.Note, _verdict: String, _offset: float) -> void:
 			_battle_hit_lanes |= 1 << n.lane)
 		_session.judge.note_missed.connect(func(n: Chart.Note) -> void: _battle_miss_lanes |= 1 << n.lane)
+		_race_chart_path = str(song["path"])
+		_race_level = str(battle["level"])
+		_race_theme = chart.theme
+		_race_zero_usec = int(battle["zero"])
+		_race_speed = float(options.get("speed", 1.0)) if options.get("practice", false) else 1.0
 		_rival_bar = RivalBar.new()
 		# Each rival's road plays this chart in step with this run's clock.
 		_rival_bar.race(str(song["path"]), str(battle["level"]), func() -> float: return _session.clock.now() if _session else 0.0)
@@ -1384,6 +1409,10 @@ func _on_run_finished(result: Dictionary) -> void:
 		_stage.world.set_target_speed(0.0 if result["failed"] else 0.6)
 		_ambient.volume_db = -9.0
 		print("BATTLE_RESULT ", JSON.stringify({"me": Battle.me(), "score": result["score"], "failed": result["failed"]}))
+		# Out of gas with others still driving: watch one of them rather than a still standings screen.
+		if result["failed"] and not Battle.race_over() and _rival_driving():
+			_start_spectate(result)
+			return
 		_show_battle()
 		return
 	var open_before: Array[bool] = _open_regions()
@@ -1585,8 +1614,10 @@ func _battle_lobby_model() -> Dictionary:
 	elif picks == 0:
 		note = "Waiting for a song pick: S to pick yours."
 		draw_text = "Waiting for a song pick"
+	var practising: bool = Battle.practice_speed > 0.0
 	return {"kind": "lobby", "draw_text": draw_text, "code": Battle.lobby_code, "transport": Battle.transport, "slots": slots,
-		"difficulty": Battle.difficulty, "is_host": Battle.is_host(), "can_draw": Battle.can_draw(), "draw_note": note,
+		"difficulty": Battle.difficulty, "is_host": Battle.is_host(),
+		"practice": {"on": practising, "text": ("%d%% speed" % int(round(Battle.practice_speed * 100.0))) if practising else "off"}, "can_draw": Battle.can_draw(), "draw_note": note,
 		"picked": not str((Battle.roster.get(Battle.me(), {}) as Dictionary).get("suggestion", "")).is_empty(),
 		"ping": Battle.ping_ms(), "message": _battle_message}
 
@@ -1647,6 +1678,10 @@ func _battle_key(code: Key) -> void:
 						_click()
 						var at: int = BattleScreen.LEVELS.find(Battle.difficulty)
 						Battle.set_difficulty(BattleScreen.LEVELS[wrapi(at + 1, 0, BattleScreen.LEVELS.size())])
+				KEY_P:
+					if Battle.is_host():
+						_click()
+						_step_battle_practice()
 				KEY_ENTER, KEY_KP_ENTER:
 					if Battle.can_draw():
 						_click()
@@ -1679,6 +1714,9 @@ func _on_battle_action(action: String, arg: Variant) -> void:
 			_present_battle()
 		"difficulty":
 			Battle.set_difficulty(str(arg))
+		"practice":
+			_click()
+			_step_battle_practice()
 		"suggest":
 			_battle_pick = true
 			_show_route()
@@ -1689,6 +1727,12 @@ func _on_battle_action(action: String, arg: Variant) -> void:
 		"back":
 			# The Back / Leave button does what Escape does on that screen.
 			_battle_key(KEY_ESCAPE)
+
+
+## Host: P in the lobby steps the race's practice through the route's speeds (off, 100%, 85%, 70%).
+func _step_battle_practice() -> void:
+	var at: int = PRACTICE_SPEEDS.find(Battle.practice_speed)
+	Battle.set_practice(PRACTICE_SPEEDS[wrapi(at + 1, 0, PRACTICE_SPEEDS.size())])
 
 
 ## J or the Join card: the box for the lobby code (online) or the host's address (LAN). Online, the
@@ -1805,8 +1849,10 @@ func _on_race_starting(song_id: String, level: String, pool: Array, zero_usec: i
 	var region_name: String = str(_regions[region_at]["name"]) if region_at >= 0 else ""
 	var reveal_seconds: float = maxf(float(zero_usec - Time.get_ticks_usec()) / 1000000.0 - Battle.LEAD_SECONDS, 0.0)
 	_battle_revealing = true
+	var race_speed: float = float(Battle.race.get("speed", 0.0))
+	var practice_note: String = ("  ·  PRACTICE %d%%" % int(round(race_speed * 100.0))) if race_speed > 0.0 else ""
 	_battle_screen.play_reveal(titles, pool.find(song_id), str(song["title"]),
-		"%s  ·  %s" % [level.to_upper(), region_name.to_upper()], reveal_seconds)
+		"%s  ·  %s%s" % [level.to_upper(), region_name.to_upper(), practice_note], reveal_seconds)
 	await get_tree().create_timer(reveal_seconds).timeout
 	_battle_revealing = false
 	if Battle.phase != Battle.Phase.RACING:
@@ -1817,6 +1863,8 @@ func _on_race_starting(song_id: String, level: String, pool: Array, zero_usec: i
 func _on_battle_standings() -> void:
 	if _screen == Screen.BATTLE:
 		_present_battle()
+	elif _screen == Screen.SPECTATE and Battle.race_over():
+		_show_battle()
 	if Battle.race_over():
 		var final: Array = Battle.standings().map(func(r: Dictionary) -> Array: return [r["name"], r["score"]])
 		print("BATTLE_EVENT ", JSON.stringify({"event": "standings", "rows": final}))
@@ -1829,7 +1877,7 @@ func _on_battle_closed(reason: String) -> void:
 	_battle_input = ""
 	_battle_revealing = false
 	_battle_message = reason
-	if _screen == Screen.BATTLE or _screen == Screen.PLAYING or _screen == Screen.ROUTE:
+	if _screen == Screen.BATTLE or _screen == Screen.PLAYING or _screen == Screen.ROUTE or _screen == Screen.SPECTATE:
 		_show_battle()
 
 
@@ -1890,10 +1938,14 @@ func _earn_item() -> void:
 
 
 ## 1, 2 or 3 in a battle run: send the held attack to that panel's rival, or use the held boost.
+## Space uses a boost (the slot says SPACE USE); it does nothing with an attack, which needs a rival.
 func _item_key(code: Key) -> void:
 	var index: int = [KEY_1, KEY_2, KEY_3].find(code)
 	if index < 0:
 		index = [KEY_KP_1, KEY_KP_2, KEY_KP_3].find(code)
+	if code == KEY_SPACE and _item_slot != null and _item_slot.state == ItemSlot.State.READY \
+			and not BattleItems.is_attack(_item_slot.item):
+		index = 0
 	if index < 0 or _item_slot == null or _item_slot.state != ItemSlot.State.READY or _rival_bar == null:
 		return
 	var item: String = _item_slot.item
@@ -1911,6 +1963,10 @@ func _item_key(code: Key) -> void:
 ## Someone used an item: hit your road (or your Shield takes it), start your boost, or show it.
 func _on_item_sent(from: int, to: int, item: String) -> void:
 	print("BATTLE_ITEM ", JSON.stringify({"from": from, "to": to, "item": item, "me": Battle.me()}))
+	if _screen == Screen.SPECTATE and _spectate:
+		var sender: String = "YOU" if from == Battle.me() else RivalBar.short_name(Battle.name_of(from)).to_upper()
+		_spectate.item_sent(from, to, item, sender)
+		return
 	if not _battle_racing or _item_effects == null:
 		return
 	var me: int = Battle.me()
@@ -1926,6 +1982,7 @@ func _on_item_sent(from: int, to: int, item: String) -> void:
 	if to == me:
 		if _item_effects.receive(item):
 			(_sfx["item_hit"] as AudioStreamPlayer).play()
+			_item_effects.announce(item, RivalBar.short_name(Battle.name_of(from)))
 			_item_effects.feed("%s → YOU" % from_name, item, true)
 		else:
 			(_sfx["item_block"] as AudioStreamPlayer).play()
@@ -1958,6 +2015,8 @@ func _report_race(delta: float) -> void:
 		_rival_bar.aiming = _item_slot != null and _item_slot.state == ItemSlot.State.READY \
 			and BattleItems.is_attack(_item_slot.item)
 		_rival_bar.refresh(delta)
+		if _rival_bar.aiming and _item_slot:
+			_item_slot.set_targets(_rival_bar.targets())
 	if _item_slot and _item_effects:
 		_item_slot.set_progress(float(judge.combo % BattleItems.COMBO_STEP) / BattleItems.COMBO_STEP)
 		# Automatic test races (--battle-auto, WASD test runs): the bot fires its items at the first rival.
@@ -1965,6 +2024,54 @@ func _report_race(delta: float) -> void:
 			_item_key(KEY_1)
 		var line: Array = _item_effects.status()
 		_item_slot.set_status(str(line[0]), line[1])
+
+
+## True while a rival is still driving this race.
+func _rival_driving() -> bool:
+	for peer: int in Battle.live:
+		if peer != Battle.me() and int(Battle.live[peer].get("state", Battle.STATE_LEFT)) == Battle.STATE_DRIVING:
+			return true
+	return false
+
+
+## Out of gas in a race others are still driving: watch them (BattleSpectate) until nobody is.
+func _start_spectate(result: Dictionary) -> void:
+	# The run's item effects leave the tree now, so their _exit_tree puts back the region's fog (a Fog
+	# Bank still running) before the spectator's own ItemEffects reads it as its baseline.
+	if _item_effects and is_instance_valid(_item_effects):
+		_item_effects.get_parent().remove_child(_item_effects)
+		_item_effects.queue_free()
+		_item_effects = null
+	_end_session()
+	_clear_ui()
+	_screen = Screen.SPECTATE
+	_ambient.volume_db = -18.0
+	_spectate = BattleSpectate.new()
+	add_child(_spectate)
+	_spectate.done.connect(func() -> void:
+		if _screen == Screen.SPECTATE:
+			_show_battle())
+	var mine: String = "YOU: OUT OF GAS AT %d%%" % int(round(float(result.get("progress", 0.0)) * 100.0))
+	_spectate.setup(_stage, _race_chart_path, _race_level, _race_theme, _race_zero_usec, _race_speed, _save.calibration,
+		_sfx, mine)
+	print("BATTLE_EVENT ", JSON.stringify({"event": "spectate", "watching": _spectate.watching}))
+
+
+func _spectate_key(code: Key) -> void:
+	if _spectate == null:
+		return
+	match code:
+		KEY_LEFT:
+			_spectate.cycle(-1)
+		KEY_RIGHT, KEY_TAB:
+			_spectate.cycle(1)
+		KEY_1, KEY_2, KEY_3:
+			_spectate.watch_index(int(code) - int(KEY_1))
+		KEY_KP_1, KEY_KP_2, KEY_KP_3:
+			_spectate.watch_index(int(code) - int(KEY_KP_1))
+		KEY_ESCAPE:
+			_click()
+			_show_battle()
 
 
 ## --battle-auto and WASD test runs: suggest a song as soon as you're in the lobby, and as host,

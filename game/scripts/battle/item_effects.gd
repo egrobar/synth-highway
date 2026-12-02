@@ -10,8 +10,12 @@ extends Node
 ##   Turbo       notes travel twice as fast: the same timing, half the warning (Highway.speed_scale).
 ##   Blackout    the lights go out: everything dims to a faint glow (an overlay under the HUD).
 ##   Wobble      the road sways and rolls like a ship (Stage.wobble).
-##   Gas Leak    a quarter of your gas, at once; never below 10%, so it can't end your run by itself.
-## Boosts you use: Nitro (points x2: Judge.boost) and Shield (blocks the next attack, 20 s).
+##   Gas Leak    a third of your gas, at once; never below 10%, so it can't end your run by itself.
+## Boosts you use: Nitro (points x3: Judge.boost) and Shield (blocks the next attack, 30 s).
+## An attack that lands also announces itself (announce): its icon and name punch in across the
+## middle of the screen with who sent it, and the screen's edges flash, so a hit is felt the moment it
+## arrives rather than noticed a second later (Evan, 2026-12-02: "items can be more impactful").
+## A spectator's view (BattleSpectate) uses this with no judge: only what shows on the road.
 ## Speed and fog ease in and out, so notes never jump. Every material is warmed at setup, so the first
 ## disco ball or fog wall of a web race doesn't stall a frame (ShaderWarmup).
 ##
@@ -19,8 +23,11 @@ extends Node
 ## and what goes between the others, each for a few seconds.
 
 ## Notes show this far up the road in a Fog Bank (Highway.LENGTH is 46: about a second's warning).
-const FOG_DEPTH := 15.0
+## (15 until 2026-12-02; 11 is about two thirds of a second's warning, a real squint.)
+const FOG_DEPTH := 11.0
 const EASE := 0.6
+## Points while Nitro runs (2 until 2026-12-02).
+const NITRO_BOOST := 3.0
 const FEED_SECONDS := 3.2
 const FEED_MAX := 3
 
@@ -50,6 +57,8 @@ var _rng := RandomNumberGenerator.new()
 var _feed: Array[Control] = []
 ## Seconds left of the Shield's flash as it takes a hit (then it is gone).
 var _barrier_flash: float = 0.0
+## The hit announcement on screen (announce), if any.
+var _announce: Control
 
 
 func setup(stage: Stage, highway: Highway, judge: Judge, hud: CanvasLayer) -> void:
@@ -85,6 +94,14 @@ func setup(stage: Stage, highway: Highway, judge: Judge, hud: CanvasLayer) -> vo
 func _exit_tree() -> void:
 	if _effects_root and is_instance_valid(_effects_root):
 		_effects_root.queue_free()
+	# The feed and the announcement live on the HUD, which can outlive this (the spectator's view swaps
+	# its ItemEffects when you switch rival): they go with it rather than stay on screen for good.
+	for row: Control in _feed:
+		if is_instance_valid(row):
+			row.queue_free()
+	_feed.clear()
+	if _announce and is_instance_valid(_announce):
+		_announce.queue_free()
 	if _stage and is_instance_valid(_stage):
 		_stage.calm()
 	if _env:
@@ -116,10 +133,12 @@ func apply(id: String) -> void:
 		"disco":
 			_disco.visible = true
 		"leak":
-			if _judge.fuel > 0.1:
-				_judge.fuel = maxf(0.1, _judge.fuel - 0.25)
+			# A third of the tank (a quarter until 2026-12-02); still never below 10%.
+			if _judge and _judge.fuel > 0.1:
+				_judge.fuel = maxf(0.1, _judge.fuel - 0.34)
 		"nitro":
-			_judge.boost = 2.0
+			if _judge:
+				_judge.boost = NITRO_BOOST
 		"shield":
 			shielded = true
 			_barrier_flash = 0.0
@@ -135,7 +154,7 @@ func is_running(id: String) -> bool:
 ## The line under the item slot for a boost you have running.
 func status() -> Array:
 	if _left.has("nitro"):
-		return ["NITRO x2  %d" % ceili(float(_left["nitro"])), Color(0.45, 0.8, 1.0)]
+		return ["NITRO x%d  %d" % [int(NITRO_BOOST), ceili(float(_left["nitro"]))], Color(0.45, 0.8, 1.0)]
 	if shielded:
 		return ["SHIELD UP", Color(0.45, 1.0, 0.95)]
 	return ["", Ui.WARM]
@@ -176,7 +195,7 @@ func _process(delta: float) -> void:
 	if _env:
 		# A little haze over the whole road too; not much, or the notes you can see would grey out.
 		_env.fog_density = lerpf(_fog_density, maxf(_fog_density, 0.02), fog)
-	_blackout.color.a = 0.8 * _strength("blackout")
+	_blackout.color.a = 0.9 * _strength("blackout")
 	if _disco.visible:
 		_disco_ball.rotation.y += delta * 1.1
 		for i: int in _disco_pools.size():
@@ -219,18 +238,88 @@ func _end(id: String) -> void:
 		"disco":
 			_disco.visible = false
 		"nitro":
-			_judge.boost = 1.0
+			if _judge:
+				_judge.boost = 1.0
 		"shield":
 			shielded = false
 			if _barrier_flash <= 0.0:
 				_barrier.visible = false
 
 
+# ---------------------------------------------------------------- the announcement
+
+## An attack hit this road: its icon and name punch in over the far end of the road, with who sent
+## it, and the screen's edges flash in its warning colour; gone in about 1.6 s. A new hit replaces it.
+func announce(id: String, from_name: String) -> void:
+	if _announce and is_instance_valid(_announce):
+		_announce.queue_free()
+	var box := Control.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(box)
+	# Under the rest of the HUD (score, rivals, the leave menu), over the road.
+	_hud.move_child(box, 0)
+	_announce = box
+	# The edges flash: four bands, so the middle of the road (the notes) stays clear.
+	var flash_color := Color(1.0, 0.3, 0.36)
+	for edge: Array in [[0.0, 0.0, 1.0, 0.0, 0, 0, 0, 70], [0.0, 1.0, 1.0, 1.0, 0, -70, 0, 0],
+			[0.0, 0.0, 0.0, 1.0, 0, 0, 90, 0], [1.0, 0.0, 1.0, 1.0, -90, 0, 0, 0]]:
+		var band := ColorRect.new()
+		band.color = Color(flash_color, 0.55)
+		band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		Ui.anchor(band, edge[0], edge[1], edge[2], edge[3], edge[4], edge[5], edge[6], edge[7])
+		box.add_child(band)
+		var fade := band.create_tween()
+		fade.tween_property(band, "color:a", 0.0, 0.7).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	# The card: icon, name, sender. Over the far end of the road, below the rivals' panels.
+	var card := Control.new()
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	Ui.anchor(card, 0.5, 0.0, 0.5, 0.0, -360, 196, 360, 356)
+	card.pivot_offset = Vector2(360, 80)
+	box.add_child(card)
+	var icon := TextureRect.new()
+	icon.texture = BattleItems.icon(id)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	Ui.anchor(icon, 0.0, 0.0, 0.0, 1.0, 0, 6, 148, -6)
+	card.add_child(icon)
+	var name := Ui.heading(BattleItems.item_name(id) + "!", 66, Ui.WARM)
+	name.add_theme_constant_override("outline_size", 12)
+	name.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	Ui.shrink_to_fit(name, 560.0, 36)
+	Ui.anchor(name, 0.0, 0.0, 1.0, 0.0, 160, 10, 0, 92)
+	card.add_child(name)
+	var who := Ui.label("from %s" % from_name, 30, Ui.TEXT)
+	who.add_theme_constant_override("outline_size", 8)
+	who.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	Ui.shrink_to_fit(who, 560.0, 18)
+	Ui.anchor(who, 0.0, 0.0, 1.0, 0.0, 164, 94, 0, 136)
+	card.add_child(who)
+	# Punches in big, settles, holds, fades.
+	card.scale = Vector2.ONE * 1.6
+	card.modulate.a = 0.0
+	var tween := card.create_tween()
+	tween.tween_property(card, "scale", Vector2.ONE, 0.18).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+	tween.parallel().tween_property(card, "modulate:a", 1.0, 0.08)
+	tween.tween_interval(1.0)
+	tween.tween_property(card, "modulate:a", 0.0, 0.4)
+	tween.tween_callback(func() -> void:
+		if is_instance_valid(box):
+			box.queue_free())
+
+
 # ---------------------------------------------------------------- the feed
 
 ## A line in the feed: `who` and the item's icon and name, warm when it's aimed at you.
 func feed(text: String, id: String, at_you: bool) -> void:
+	# The same line again (1 pressed at a rival who's out, again and again): renew it, don't stack it.
+	if not _feed.is_empty() and _feed[0].get_meta("text", "") == text and _feed[0].get_meta("item", "") == id:
+		_feed[0].set_meta("left", FEED_SECONDS)
+		return
 	var row := Panel.new()
+	row.set_meta("text", text)
+	row.set_meta("item", id)
 	var box: StyleBoxFlat = Ui.card_style(at_you, Ui.WARM)
 	box.bg_color = Color(box.bg_color, 0.9)
 	row.add_theme_stylebox_override("panel", box)

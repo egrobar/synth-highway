@@ -140,7 +140,10 @@ func show_chart(id: String, chart: Chart) -> Highway:
 	highway = Highway.new()
 	add_child(highway)
 	highway.setup(chart)
-	if ThemeWorld.compatibility_renderer():
+	# Only a road with a kind of material no earlier road drew needs warming: the shaders of the others
+	# are held for the session (Highway._shader_keepers). Warming them all again cost every drive a
+	# ~90 ms frame on its own warm-up camera (2026-12-07).
+	if ThemeWorld.compatibility_renderer() and highway.new_shader_kinds > 0:
 		# The keys show at once; the notes' and hit effects' materials compile over the next frames,
 		# before the first notes arrive, instead of mid-song (ShaderWarmup.prewarm()).
 		var warm := ShaderWarmup.new()
@@ -150,6 +153,17 @@ func show_chart(id: String, chart: Chart) -> Highway:
 		warm.prewarm(highway)
 	_ensure_world(id, highway.half_width() + 1.7)
 	return highway
+
+
+## Whether every shader warm-up on the stage (the road's and the world's) has finished. A drive's
+## clock waits on it (PlaySession's getting ready), so no compile lands inside a song.
+func warmed_up() -> bool:
+	if world and not world.warmed_up():
+		return false
+	for child: Node in get_children():
+		if child is ShaderWarmup and not (child as ShaderWarmup).done():
+			return false
+	return true
 
 
 ## Rebuilds the region in view, after the graphics setting changes.

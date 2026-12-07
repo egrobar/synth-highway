@@ -29,6 +29,17 @@ static var show_letters: bool = true
 ## Whether this highway shows letters at all (notes and keys): off on a rival's miniature road
 ## (RivalHighway), where letters a few pixels high read as noise.
 var letters: bool = true
+## One material of each kind the road draws with, held for the whole session (2026-12-07, Evan: "huge
+## freeze at the start of any song", gone on a replay). A StandardMaterial3D's shader is shared by every
+## material with the same features and freed with the last of them. Every drive builds a new road: from
+## a menu there was no road left at all, and on a restart the old one was freed in the same frame, so the
+## new materials found their shaders gone and compiled them again the first frame they drew, ~190 ms in
+## WASD Engine's web renderer (longer in a browser) while the song's lead-in was already running.
+## Held here, the shaders outlive every road: that frame took 9 ms. Keyed by _shader_key().
+static var _shader_keepers: Dictionary = {}
+## How many kinds of material this road was the first to draw (_keep_shaders()). 0 means every shader
+## it needs was compiled by an earlier road, so it needs no warm-up (Stage.show_chart()).
+var new_shader_kinds: int = 0
 ## Battle items (ItemEffects) acting on this road. paint: lane -> the finger colour (0-4, or 5 for the
 ## sharps' orange) its notes wear instead of their own (Paint Bomb). speed_scale: how much faster the
 ## notes travel (Turbo: same timing, half the warning). fog_depth: notes farther up the road than this
@@ -133,6 +144,8 @@ func setup(chart: Chart) -> void:
 		add_child(line)
 		_beat_pool.append(line)
 	_shadowless(self)
+	# After _shadowless(), which changes the materials' features.
+	new_shader_kinds = _keep_shaders()
 
 
 ## The keys and notes neither cast nor receive shadows. Under the high-detail shadows the key tops
@@ -144,6 +157,68 @@ func _shadowless(root: Node) -> void:
 		geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if geometry.material_override is StandardMaterial3D:
 			(geometry.material_override as StandardMaterial3D).disable_receive_shadows = true
+
+
+## Holds a copy of each kind of material this road draws with that no earlier road held (see
+## _shader_keepers). A copy, not the material itself: the road changes its own materials as it plays.
+## Returns how many kinds were new.
+func _keep_shaders() -> int:
+	var found: Array[Material] = []
+	for node: Node in find_children("*", "GeometryInstance3D", true, false):
+		var geometry := node as GeometryInstance3D
+		found.append(geometry.material_override)
+		found.append(geometry.material_overlay)
+		if geometry is MeshInstance3D and (geometry as MeshInstance3D).mesh:
+			for s: int in (geometry as MeshInstance3D).mesh.get_surface_count():
+				found.append((geometry as MeshInstance3D).get_active_material(s))
+		elif geometry is CPUParticles3D and (geometry as CPUParticles3D).mesh:
+			var mesh: Mesh = (geometry as CPUParticles3D).mesh
+			for s: int in mesh.get_surface_count():
+				found.append(mesh.surface_get_material(s))
+	# Materials no node wears yet (miss, power, sharps): the notes take them when they come.
+	for property: Dictionary in get_property_list():
+		if not (int(property["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var value: Variant = get(property["name"])
+		if value is Material:
+			found.append(value)
+		elif value is Array:
+			for item: Variant in value:
+				if item is Material:
+					found.append(item)
+	var added: int = 0
+	for first: Material in found:
+		var mat: Material = first
+		while mat:
+			var key: String = _shader_key(mat)
+			if not key.is_empty() and not _shader_keepers.has(key):
+				var copy: Material = mat.duplicate()
+				# A material takes up its shader only once something asks for its RID: a copy never
+				# asked held nothing, and the freeze stayed (checked in WASD Engine, 2026-12-07).
+				copy.get_rid()
+				_shader_keepers[key] = copy
+				added += 1
+			mat = mat.next_pass
+	return added
+
+
+## What picks a built-in material's shader: its class, switches and modes (bools and enums), and which
+## textures it has. Colours and amounts are uniforms that every material of a kind shares one shader
+## for. A few ints that are not shader features (render priority) only make a kind or two more. ""
+## for other materials: a ShaderMaterial holds its own Shader.
+static func _shader_key(mat: Material) -> String:
+	if not mat is BaseMaterial3D:
+		return ""
+	var parts: PackedStringArray = [mat.get_class()]
+	for property: Dictionary in mat.get_property_list():
+		if not (int(property["usage"]) & PROPERTY_USAGE_STORAGE) or property["name"] == "next_pass":
+			continue
+		match int(property["type"]):
+			TYPE_BOOL, TYPE_INT:
+				parts.append("%s=%s" % [property["name"], mat.get(property["name"])])
+			TYPE_OBJECT:
+				parts.append("%s=%s" % [property["name"], mat.get(property["name"]) != null])
+	return "|".join(parts)
 
 
 ## Half the keyboard's width. The same for every song, so a region's road never changes width.

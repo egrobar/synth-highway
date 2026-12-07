@@ -6,6 +6,9 @@ extends Node
 ## audio clock. A bot can stand in for the player using the same input path,
 ## either in real time against real audio or stepped on a manual clock.
 ##
+## A run starts only once it is ready: the clock stands at the lead-in's first moment while the road's
+## shaders warm and, in the browser, the stems are decoded, until frames run steadily (READY_FRAMES).
+##
 ## A practice run (options "practice", "speed") cannot fail, can play slower, and
 ## is never saved: it is where a player learns a song the scored run would end.
 ##
@@ -54,6 +57,19 @@ const FUEL_RECOVERED := 0.45
 const RECOVER_COMBO := 12
 ## Flow rises from full heat (HEAT_COMBO) to 1 over this many more notes.
 const FLOW_SPAN := 100.0
+## Getting ready (2026-12-07, Evan: "huge freeze at the start of any song ... 1-2 seconds in it freezes.
+## then jerks, then flows normal ... we need to frontload so it doesnt start until its ready"). A drive's
+## first frames draw a new road and warm its shaders, and the lead-in clock used to start in begin(), so
+## those slow frames landed inside the song. Now the clock stands at the lead-in's first moment until the
+## stage's warm-ups are done and READY_FRAMES frames in a row have run steadily (none slower than
+## READY_JITTER times their median plus READY_SLACK_S, or all under READY_FAST_S), and only then starts.
+## READY_MAX_WAIT_S caps the wait, so a machine that never settles still plays. Not in a battle, whose
+## racers start together at the race's own moment, nor on the manual test clock.
+const READY_FRAMES := 8
+const READY_JITTER := 2.0
+const READY_SLACK_S := 0.01
+const READY_FAST_S := 0.05
+const READY_MAX_WAIT_S := 5.0
 
 var chart: Chart
 var judge: Judge
@@ -87,6 +103,19 @@ var _bot_name: String = ""
 var _timing_start_real: int = -1
 var _timing_start_song: float = 0.0
 var _last_now: float = -INF
+## Getting ready (READY_FRAMES): the clock is held until this turns false. The frame times seen while
+## waiting, in seconds, and when the wait and the last frame began (Time.get_ticks_usec()).
+var _getting_ready: bool = false
+var _ready_steps: Array[float] = []
+var _ready_since_usec: int = 0
+var _ready_last_usec: int = 0
+## The web build plays the stems as Web Audio samples (the project's default_playback_type.web: the web
+## export has no threads), and a sample is registered the first time it plays: AudioServer decodes the
+## whole stem to PCM and hands it to the browser. For a three-minute song that froze the game for a
+## second or more the moment the lead-in ended, and the notes then jerked to catch the audio up; a
+## replay found its stems registered already, hence "if you replay that song, it doesnt have that"
+## (2026-12-07). The stems still to register, done while getting ready (_register_samples()).
+var _samples_pending: Array[AudioStream] = []
 
 var _hud: CanvasLayer
 var _score_label: Label
@@ -175,7 +204,21 @@ func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, op
 	# A battle names its lead-in: the time left until the race's song time 0 (Battle.race.zero), so
 	# every racer's song starts at the same moment however long this computer took to get here.
 	_battle = options.get("battle", false)
-	clock.start(float(options.get("lead_in", LEAD_IN)))
+	var lead_in: float = float(options.get("lead_in", LEAD_IN))
+	if not clock.manual:
+		_samples_pending = _unregistered_samples()
+	if _battle and not _samples_pending.is_empty():
+		# A racer cannot wait to get ready: the stems register now, before the lead-in counts, and the
+		# time that took comes off the lead-in, so the song still starts on the race's zero.
+		lead_in = maxf(lead_in - _register_samples(), 0.05)
+	clock.start(lead_in)
+	if not clock.manual and not _battle:
+		# Held at the lead-in's first moment until the run is ready (READY_FRAMES): a pause the player
+		# never sees, so now() reads that moment and the road draws it, and resume() starts the
+		# lead-in in full from there.
+		clock.pause()
+		_getting_ready = true
+		_ready_since_usec = Time.get_ticks_usec()
 
 
 ## The run's HUD layer, for what a battle shows over the run (RivalBar).
@@ -218,9 +261,56 @@ func _process(delta: float) -> void:
 		return
 	if _paused:
 		return
+	if _getting_ready:
+		_tick_ready()
+		_highway.update_view(clock.now(), delta, false)
+		return
 	clock.update()
 	_record_timing()
 	_step(delta)
+
+
+## Starts the held clock once the run is ready (READY_FRAMES). Frames are timed by the clock, not
+## `delta`: in a browser `delta` is smoothed and hides the very frames this waits out.
+func _tick_ready() -> void:
+	var now_usec: int = Time.get_ticks_usec()
+	if _ready_last_usec > 0:
+		_ready_steps.append(float(now_usec - _ready_last_usec) / 1000000.0)
+	_ready_last_usec = now_usec
+	# The stems register once the road has been on screen for a frame (two frames have begun since
+	# begin(), which may have run before this frame was drawn), so the decode holds a road at rest
+	# rather than the menu the player just left.
+	if not _samples_pending.is_empty() and _ready_steps.size() >= 2:
+		var took: float = _register_samples()
+		print("PlaySession: song audio decoded for the browser in %d ms" % int(took * 1000.0))
+		# One long frame: the steady frames and the wait count again from here.
+		_ready_steps.clear()
+		_ready_last_usec = Time.get_ticks_usec()
+		_ready_since_usec = _ready_last_usec
+		return
+	var waited: float = float(now_usec - _ready_since_usec) / 1000000.0
+	if waited < READY_MAX_WAIT_S and not _run_ready():
+		return
+	_getting_ready = false
+	print("PlaySession: ready after %d ms over %d frames%s" % [int(waited * 1000.0), _ready_steps.size(),
+		" (gave up waiting)" if waited >= READY_MAX_WAIT_S else ""])
+	clock.resume()
+
+
+func _run_ready() -> bool:
+	if not _samples_pending.is_empty():
+		return false
+	if _stage and not _stage.warmed_up():
+		return false
+	if _ready_steps.size() < READY_FRAMES:
+		return false
+	var recent: Array[float] = _ready_steps.slice(-READY_FRAMES)
+	var slowest: float = recent.max()
+	if slowest < READY_FAST_S:
+		return true
+	var sorted: Array[float] = recent.duplicate()
+	sorted.sort()
+	return slowest <= sorted[sorted.size() >> 1] * READY_JITTER + READY_SLACK_S
 
 
 func _input(event: InputEvent) -> void:
@@ -541,6 +631,8 @@ func _tick_count_in(delta: float) -> void:
 		return
 	_counting_in = false
 	_center_label.visible = false
+	# Paused while still getting ready: the pause and the count-in gave the run time enough.
+	_getting_ready = false
 	# A key let go during the pause ends its hold now, not retroactively.
 	for source: Variant in _held_keys.keys():
 		if not Input.is_physical_key_pressed(source):
@@ -688,6 +780,37 @@ static func _load_stem(path: String) -> AudioStream:
 	if path.get_extension().to_lower() == "ogg":
 		return AudioStreamOggVorbis.load_from_file(path)
 	return AudioStreamWAV.load_from_file(path)
+
+
+## The stems that will play as Web Audio samples and are not registered yet (see _samples_pending).
+## Empty outside the web build, where streams play through Godot's own mixer and need no registering.
+func _unregistered_samples() -> Array[AudioStream]:
+	var found: Array[AudioStream] = []
+	for player: AudioStreamPlayer in [_backing, _lead]:
+		if player and player.stream and _plays_as_sample(player) \
+				and not AudioServer.is_stream_registered_as_sample(player.stream):
+			found.append(player.stream)
+	return found
+
+
+static func _plays_as_sample(player: AudioStreamPlayer) -> bool:
+	if not OS.has_feature("web"):
+		return false
+	if player.playback_type != AudioServer.PLAYBACK_TYPE_DEFAULT:
+		return player.playback_type == AudioServer.PLAYBACK_TYPE_SAMPLE
+	# The project setting's own enum: 0 is Stream, 1 is Sample (the web default).
+	return int(ProjectSettings.get_setting_with_override("audio/general/default_playback_type")) == 1
+
+
+## Registers every pending stem as a sample, the same AudioStream objects the players hold, so play()
+## finds them registered. Returns the seconds it took.
+func _register_samples() -> float:
+	var started: int = Time.get_ticks_usec()
+	for stream: AudioStream in _samples_pending:
+		if not AudioServer.is_stream_registered_as_sample(stream):
+			AudioServer.register_stream_as_sample(stream)
+	_samples_pending.clear()
+	return float(Time.get_ticks_usec() - started) / 1000000.0
 
 
 func _make_player(path: String, volume_db: float) -> AudioStreamPlayer:

@@ -35,6 +35,9 @@ const GLASS_TEAL := Color(Color("#062628"), 0.95)
 ## Hard's accent and glass: a deeper rose past Normal's coral.
 const ROSE := Color("#FF5E86")
 const GLASS_ROSE := Color(Color("#2A0A16"), 0.95)
+## Expert's accent (2026-12-07): a violet past the rose, the coast's deepest dusk.
+const VIOLET := Color("#B79CFF")
+const GLASS_VIOLET := Color(Color("#150E2C"), 0.95)
 
 ## The giant: the top half of a 600 px disc sitting on the horizon, behind the sea.
 const GIANT_C := Vector2(920, 470)
@@ -387,11 +390,11 @@ static func _wrap_two(value: String, f: Font, size: int, width: float) -> Array[
 	return out
 
 
-## A difficulty card, each level with its own accent: cyan Easy, coral Normal, rose Hard. Three
-## share the zone two had, so the feel line drops its second reason (or ellipsizes) to fit.
+## A difficulty card, each level with its own accent: cyan Easy, coral Normal, rose Hard, violet Expert.
+## Four share the zone two had, so the feel line drops its second reason (or ellipsizes) to fit.
 func _card(s: RouteScreen, rect: Rect2, card: Dictionary) -> void:
 	var level: String = str(card.get("key", str(card["name"]).to_lower()))
-	var accent: Color = {"easy": CYAN, "hard": ROSE}.get(level, CORAL)
+	var accent: Color = {"easy": CYAN, "hard": ROSE, "expert": VIOLET}.get(level, CORAL)
 	if not card.get("available", true):
 		# Dimmed by its type and edge, not by thinner glass: the giant's bands showed through
 		# at 0.6 and struck through the text.
@@ -403,15 +406,17 @@ func _card(s: RouteScreen, rect: Rect2, card: Dictionary) -> void:
 		return
 	var on: bool = card["selected"]
 	if on:
-		box(s, rect, {"easy": GLASS_TEAL, "hard": GLASS_ROSE}.get(level, GLASS_WARM), accent, 2.0, 16.0)
+		box(s, rect, {"easy": GLASS_TEAL, "hard": GLASS_ROSE, "expert": GLASS_VIOLET}.get(level, GLASS_WARM), accent, 2.0, 16.0)
 	else:
 		box(s, rect, GLASS, Color(accent, 0.45), 1.0, 16.0)
 	var x: float = rect.position.x + 19.0
 	var w: float = rect.size.x - 38.0
 	var head_font: Font = font("Manrope", 800, 2.0)
-	text(s, Rect2(x, rect.position.y + 17, w, 20), str(card["name"]), head_font, 15, accent)
-	text(s, Rect2(x, rect.position.y + 17, w, 20), "LV %d" % int(card["level"]), head_font, 15, accent, HORIZONTAL_ALIGNMENT_RIGHT)
-	text(s, Rect2(x, rect.position.y + 46, w, 19), str(card["counts"]), font("Manrope", 600), 14, FOAM)
+	var level_text: String = "LV %d" % int(card["level"])
+	text(s, Rect2(x, rect.position.y + 17, w, 20), str(card["name"]), head_font,
+			name_size(card, head_font, 15, w, "LV %d", head_font, 15, 11), accent)
+	text(s, Rect2(x, rect.position.y + 17, w, 20), level_text, head_font, 15, accent, HORIZONTAL_ALIGNMENT_RIGHT)
+	text(s, Rect2(x, rect.position.y + 46, w, 19), fit_counts(card, font("Manrope", 600), 14, w), font("Manrope", 600), 14, FOAM)
 	text(s, Rect2(x, rect.position.y + 68, w, 18), str(card["keys"]), font("Manrope"), 13, SPRAY if on else SLATE)
 	# The best grade sits at the end of the feel line, which gives up its second reason for it
 	# (beside the counts it cut "177 notes · 15 holds" short on these narrower cards).

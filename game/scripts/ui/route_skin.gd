@@ -12,15 +12,15 @@ extends RefCounted
 ##   regions   [{num, name, upper, cleared, total, locked, selected}] for the tabs
 ##   region    {name, upper, genres, blurb, locked, locked_text}
 ##   rows      7 slots, the selected song always in slot 3 (the 4th); a slot is {} past either
-##             end of the list, else {index, n ("04"), title, upper, grades ("E– N– H–"),
+##             end of the list, else {index, n ("04"), title, upper, grades ("E– N– H– X–"),
 ##             level (1-10), selected, imported, freq (an AM dial frequency, for Red Frontier)}
 ##   count     songs in the region
 ##   song      the selected song, or {}: {title, upper, bpm, length ("1:39"), number (4),
 ##             best (grade at the chosen difficulty or ""), imported, remove_armed}
-##   cards     [easy, normal, hard]: {name ("EASY"), key ("easy"), available, level, notes, holds,
+##   cards     [easy, normal, hard, expert]: {name ("EASY"), key ("easy"), available, level, notes, holds,
 ##             counts ("147 notes · 1 hold", singular and plural right: use it rather than
-##             formatting notes and holds), keys, sharps, power (power chords), feel, selected,
-##             best}. A level the song has no chart for (Hard, on charts made before it) has
+##             formatting notes and holds; counts_all, every card's: fit_counts), keys,
+##             sharps, power (power chords), feel, selected, best}. A level the song has no chart for (Hard or Expert, on some charts) has
 ##             available false: draw it dimmed with a short "not charted yet", no level or counts.
 ##   practice  {on, text ("off" or "85% speed")}
 ##   locked    true when the region is not open yet (Enter Drive reads LOCKED)
@@ -32,7 +32,7 @@ extends RefCounted
 ##   pick      true while picking a battle's song: no Practice or Load, and the hints are the
 ##             picker's (hint_items)
 ## Actions a skin can register: "region" (index), "song" (index), "difficulty" ("easy",
-## "normal" or "hard"), "practice", "drive", "load", "battle".
+## "normal", "hard" or "expert"), "practice", "drive", "load", "battle".
 
 const W := 1280.0
 const H := 720.0
@@ -44,9 +44,10 @@ const ROW_H := 50.0
 const ROW_PITCH := 56.0
 const LOAD := Rect2(40, 566, 500, 46)
 const DETAIL := Rect2(580, 100, 660, 230)
-## Easy, Normal and Hard across the zone the design gave two cards (x 580-1240, y 350-490), with the
-## design's 20 px gaps: 207, 206 and 207 wide.
-const CARDS: Array[Rect2] = [Rect2(580, 350, 207, 140), Rect2(807, 350, 206, 140), Rect2(1033, 350, 207, 140)]
+## Easy, Normal, Hard and Expert across the zone the design gave two cards (x 580-1240, y 350-490):
+## 156 wide with 12 px gaps since Expert came (2026-12-07; three were 207 wide with the design's 20).
+const CARDS: Array[Rect2] = [Rect2(580, 350, 156, 140), Rect2(748, 350, 156, 140), Rect2(916, 350, 156, 140),
+	Rect2(1084, 350, 156, 140)]
 const PRACTICE := Rect2(580, 512, 180, 80)
 const DRIVE := Rect2(776, 512, 464, 80)
 const HINTS_Y := 660.0
@@ -219,6 +220,36 @@ static func fit(value: String, f: Font, size: int, width: float) -> String:
 	while cut.length() > 1 and text_width(cut + "…", f, size) > width:
 		cut = cut.left(cut.length() - 1)
 	return cut.strip_edges() + "…"
+
+
+## A card's counts line: "147 notes · 12 holds" where every one of the song's cards fits `width`
+## (counts_all), else just "147 notes" on every card. Four cards share the zone since Expert came
+## (2026-12-07), and an ellipsis cut the holds to "12 h…" anyway.
+static func fit_counts(card: Dictionary, f: Font, size: int, width: float) -> String:
+	var full: String = str(card["counts"])
+	var fits: bool = true
+	for line: Variant in card.get("counts_all", [full]):
+		fits = fits and text_width(str(line), f, size) <= width
+	if fits:
+		return full
+	var notes: int = int(card.get("notes", 0))
+	return "%d note%s" % [notes, "" if notes == 1 else "s"]
+
+
+## The size up to `preferred` at which a card's name fits beside its level text on one line: "NORMAL"
+## ran into "Lv 4" on the four narrower cards (2026-12-07). One size for every level's name (the
+## widest's, beside a one-digit level `level_text` % 8), so the four cards match; smaller still for a
+## card whose own level (`level_text` % its level, "Lv 10") needs the room. `title_case` for a skin
+## that writes "Normal", not "NORMAL".
+static func name_size(card: Dictionary, f: Font, preferred: int, width: float, level_text: String, level_font: Font,
+		level_size: int, smallest: int = 12, title_case: bool = false) -> int:
+	var size: int = preferred
+	var room: float = width - text_width(level_text % 8, level_font, level_size) - 8.0
+	for level: String in Chart.DIFFICULTIES:
+		size = mini(size, fit_size(level.capitalize() if title_case else level.to_upper(), f, preferred, room, smallest))
+	var own: String = str(card["name"]).capitalize() if title_case else str(card["name"])
+	var own_room: float = width - text_width(level_text % int(card["level"]), level_font, level_size) - 8.0
+	return mini(size, fit_size(own, f, size, own_room, smallest))
 
 
 ## A list like "Fast runs, finger jumps" cut back an item at a time until it fits `width`, then

@@ -355,7 +355,7 @@ static func _split(words: PackedStringArray, start: int, lines: int, f: Font, si
 
 # ---------------------------------------------------------------- difficulty, practice, drive
 
-## A difficulty card. Three share the zone two had: the feel line drops its second reason (or
+## A difficulty card. Four share the zone two had: the feel line drops its second reason (or
 ## ellipsizes) to leave room for the best grade.
 func _card(s: RouteScreen, rect: Rect2, card: Dictionary) -> void:
 	if not card.get("available", true):
@@ -385,7 +385,7 @@ func _card(s: RouteScreen, rect: Rect2, card: Dictionary) -> void:
 	# is taller, which spread the lines out), with the 3 px flex gap between them.
 	var bold: Font = font("Space Grotesk", 700)
 	var plain: Font = font("Space Grotesk", 500)
-	text(s, Rect2(x, top, w, 14.0 * 1.12), str(card["counts"]), bold, 14, WHITE)
+	text(s, Rect2(x, top, w, 14.0 * 1.12), fit_counts(card, bold, 14, w), bold, 14, WHITE)
 	top += 14.0 * 1.12 + 3.0
 	text(s, Rect2(x, top, w, 13.0 * 1.12), str(card["keys"]), plain, 13, SOFT)
 	top += 13.0 * 1.12 + 3.0

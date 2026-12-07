@@ -20,6 +20,14 @@ extends Node
 ## or two on a cold start; a browser that keeps the programs from an earlier visit finishes in a few
 ## frames, as the batch grows while frames stay fast.
 ## Hidden props (event effects) are warmed too, so a milestone's fireworks do not stall the song.
+##
+## Last, in the road's own view: a copy of every hidden or idle effect (a hit's burst and sparks, a
+## chord's flash, a milestone's fireworks) and a box in every material the highway keeps for later
+## (sharps, power heads, a miss), each scaled far under a pixel and drawn for two frames just in front
+## of the road camera (_show_in_view()). Drawn in the stand-ins' SubViewport only, those still froze a
+## cold browser at the first hit (2026-12-07, Evan after v16: "a bit of a stall right when first notes
+## came"): 73-78 ms, the GPU building the road view's pipelines for the sparks' depth and colour programs,
+## first used by that hit. A copy too small to see still draws, so it builds them while the run waits.
 
 ## Props waiting on their shaders. No camera draws this layer and no light shadows it. 1-based.
 const HIDDEN_LAYER := 20
@@ -43,6 +51,13 @@ static var _drawn: Dictionary = {}
 static var _shown: Dictionary = {}
 ## The last frame a warm-up did work in (only one does, each frame).
 static var _worked_frame: int = -1
+## The in-view copies (_show_in_view()): their size, where they sit in front of the road camera, how many
+## go up a frame and how many frames each batch stays (a new CPUParticles3D draws only once it has run a
+## frame of its own).
+const VIEW_SCALE := 0.0002
+const VIEW_AT := Vector3(0.0, 0.0, -3.0)
+const VIEW_BATCH := 24
+const VIEW_FRAMES := 2
 
 var _queue: Array[Dictionary] = []
 var _queued: Dictionary = {}
@@ -63,6 +78,13 @@ var built_ms: int = 0
 var _free_when_done: bool = false
 var _done: bool = false
 var _started_at: int = 0
+## Effects to show in the road's view once everything is drawn (_show_in_view()): nodes to copy, and
+## materials to show on a box; the copies up now and the frames they have stayed.
+var _in_view: Array[GeometryInstance3D] = []
+var _in_view_materials: Array[Material] = []
+var _viewing: Array[Node] = []
+var _viewing_frames: int = 0
+var _viewed: int = 0
 
 
 func start(world: Node3D) -> void:
@@ -88,6 +110,9 @@ func prewarm(root: Node) -> void:
 	_free_when_done = true
 	for node: Node in root.find_children("*", "GeometryInstance3D", true, false):
 		_consider(node as GeometryInstance3D, false)
+		# What the road shows only when something happens: a hidden mesh, or particles yet to emit.
+		if not (node as Node3D).is_visible_in_tree() or node is CPUParticles3D:
+			_in_view.append(node as GeometryInstance3D)
 	var box := BoxMesh.new()
 	for property: Dictionary in root.get_property_list():
 		if not (int(property["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE):
@@ -97,12 +122,16 @@ func prewarm(root: Node) -> void:
 		for mat: Variant in held:
 			if mat is Material:
 				_need(mat as Material, box, false, false)
+				if not _in_view_materials.has(mat):
+					_in_view_materials.append(mat as Material)
 	_open_stage()
 
 
 func _open_stage() -> void:
 	if _queue.is_empty():
-		_finish()
+		# Nothing left to compile, but the road's view may not have drawn it yet (_process shows it).
+		if _in_view.is_empty() and _in_view_materials.is_empty():
+			_finish()
 		return
 	_viewport = SubViewport.new()
 	_viewport.size = Vector2i(64, 64)
@@ -144,7 +173,8 @@ func _process(delta: float) -> void:
 		(shown[0] as Node).queue_free()
 	_showing.clear()
 	if _queue.is_empty() and _waiting.is_empty():
-		_finish()
+		if not _show_in_view():
+			_finish()
 		return
 	# The world's first frame already compiles the sky, glow, tone mapping and interface shaders.
 	_frames += 1
@@ -300,8 +330,10 @@ func _reveal(budget: int) -> int:
 				fresh.append(key)
 		var node: GeometryInstance3D = entry["node"]
 		var cost: int = 1 + fresh.size()
-		# A hidden prop (an event effect) costs nothing to put back, and has shown nothing yet.
-		if is_instance_valid(node) and not node.is_visible_in_tree():
+		# A hidden prop (an event effect) costs nothing to put back, and has shown nothing yet: the road's
+		# view draws a copy of it at the end (_show_in_view()).
+		var hidden: bool = is_instance_valid(node) and not node.is_visible_in_tree()
+		if hidden:
 			fresh.clear()
 			cost = 0
 		# Over budget waits for a later frame, but each frame shows at least one prop.
@@ -313,8 +345,57 @@ func _reveal(budget: int) -> int:
 		spent += cost
 		if is_instance_valid(node):
 			node.layers = int(entry["layers"])
+			if hidden or node is CPUParticles3D:
+				_in_view.append(node)
 		_waiting.remove_at(i)
 	return spent
+
+
+## Draws copies of the hidden and idle effects, and a box in each kept material, in the road's own view,
+## VIEW_BATCH at a time, each batch for VIEW_FRAMES frames (see the header). Returns false once all
+## have been shown.
+func _show_in_view() -> bool:
+	if not _viewing.is_empty():
+		_viewing_frames += 1
+		if _viewing_frames < VIEW_FRAMES:
+			return true
+		for copy: Node in _viewing:
+			copy.queue_free()
+		_viewing.clear()
+	var camera: Camera3D = get_viewport().get_camera_3d()
+	if camera == null or (_in_view.is_empty() and _in_view_materials.is_empty()):
+		_in_view.clear()
+		_in_view_materials.clear()
+		return false
+	_viewing_frames = 0
+	var box := BoxMesh.new()
+	while _viewing.size() < VIEW_BATCH and not (_in_view.is_empty() and _in_view_materials.is_empty()):
+		var copy: GeometryInstance3D
+		if not _in_view.is_empty():
+			var source: GeometryInstance3D = _in_view.pop_back()
+			if not is_instance_valid(source):
+				continue
+			# No scripts or signals: a bare copy of the node, its mesh and materials shared.
+			copy = source.duplicate(0)
+			copy.layers = source.layers if source.layers & camera.cull_mask else 1
+		else:
+			var single := MeshInstance3D.new()
+			single.mesh = box
+			single.material_override = _in_view_materials.pop_back()
+			single.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			copy = single
+		copy.visible = true
+		copy.transform = Transform3D(Basis.from_scale(Vector3.ONE * VIEW_SCALE), VIEW_AT)
+		if copy is CPUParticles3D:
+			# Emitting, its sparks kept inside the copy's own tiny space rather than thrown across the road.
+			(copy as CPUParticles3D).local_coords = true
+			(copy as CPUParticles3D).emitting = true
+		camera.add_child(copy)
+		if copy is CPUParticles3D:
+			(copy as CPUParticles3D).restart()
+		_viewing.append(copy)
+		_viewed += 1
+	return true
 
 
 func _finish() -> void:
@@ -327,10 +408,13 @@ func _finish() -> void:
 	if _viewport:
 		_viewport.queue_free()
 		_viewport = null
+	for copy: Node in _viewing:
+		copy.queue_free()
+	_viewing.clear()
 	if _free_when_done:
-		print("ShaderWarmup: %d highway materials warmed in %d ms over %d frames" % [_queued.size(),
-			Time.get_ticks_msec() - _started_at, _frames])
+		print("ShaderWarmup: %d highway materials warmed, %d shown in view, in %d ms over %d frames" % [
+			_queued.size(), _viewed, Time.get_ticks_msec() - _started_at, _frames])
 		queue_free()
 	else:
-		print("ShaderWarmup: world built in %d ms, %d materials warmed in %d ms over %d frames" % [built_ms,
-			_queued.size(), Time.get_ticks_msec() - _started_at, _frames])
+		print("ShaderWarmup: world built in %d ms, %d materials warmed, %d shown in view, in %d ms over %d frames" % [
+			built_ms, _queued.size(), _viewed, Time.get_ticks_msec() - _started_at, _frames])

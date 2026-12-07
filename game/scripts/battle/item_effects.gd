@@ -160,11 +160,12 @@ func status() -> Array:
 	return ["", Ui.WARM]
 
 
-## Every lane's notes in a finger colour that isn't their own (5 is the sharps' orange).
+## Every lane's notes in a finger colour that isn't their own (5 is an orange no note has of its own;
+## sharps wear their fingers' colours since 2026-12-07).
 func _scrambled() -> Dictionary:
 	var map: Dictionary = {}
 	for lane: int in KeyMap.COUNT + KeyMap.SHARPS.size():
-		var own: int = KeyMap.FINGER_COLORS.size() if KeyMap.is_sharp(lane) else KeyMap.finger_for(lane)
+		var own: int = KeyMap.finger_for(lane)
 		var pick: int = _rng.randi_range(0, KeyMap.FINGER_COLORS.size() - 1)
 		if pick == own:
 			pick = (pick + 1 + _rng.randi_range(0, KeyMap.FINGER_COLORS.size() - 1)) % (KeyMap.FINGER_COLORS.size() + 1)

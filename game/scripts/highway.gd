@@ -7,8 +7,11 @@ extends Node3D
 ## Ten equal lanes, A S D F G H J K L ;, the same for every song, so hands never
 ## move. F and J carry homing bumps like a real keyboard; G and H, the index-finger
 ## reaches, are tinted; a brighter line down the middle splits the two hands.
-## Sharps (Normal and Hard) are orange notes riding between two lanes, played on the
-## dark top-row keys set between the home keys like a piano's black keys.
+## Sharps (Expert, and a few on Hard) ride between two lanes, played on the dark top-row keys set
+## between the home keys like a piano's black keys. Each wears its finger's colour (KeyMap.SHARP_FINGERS)
+## under a dark cap like those keys', its letter on the cap in that colour, and stands a little taller;
+## the line it rides down lights in its colour while it is on the road, a rail to its key. (They were all
+## one orange, and which key each was "unreadable": Evan, 2026-12-07.)
 ##
 ## Home-row notes, their lanes and their keys are coloured by the finger that plays
 ## them (KeyMap.FINGER_COLORS), mirrored across the hands.
@@ -17,7 +20,7 @@ extends Node3D
 ## struck together: a raised white bar joins the chord's notes across the lanes, each head stands
 ## taller (in its own finger colour) on a white halo plate, and the halos and the bar shimmer
 ## together (steady with Settings.motion off). White is the one colour no other cue uses: fingers
-## are purple, yellow, green, blue and pink, sharps orange, a miss dark red, and the faint beat and
+## are purple, yellow, green, blue and pink (sharps too), a miss dark red, and the faint beat and
 ## bar lines that also cross the road are flat, full-width and cream. Missing any note of a chord
 ## greys its bar; hitting every note sets off a wide white flash, a ring and a fountain of sparks
 ## across the chord, on top of each note's own burst.
@@ -40,8 +43,8 @@ static var _shader_keepers: Dictionary = {}
 ## How many kinds of material this road was the first to draw (_keep_shaders()). 0 means every shader
 ## it needs was compiled by an earlier road, so it needs no warm-up (Stage.show_chart()).
 var new_shader_kinds: int = 0
-## Battle items (ItemEffects) acting on this road. paint: lane -> the finger colour (0-4, or 5 for the
-## sharps' orange) its notes wear instead of their own (Paint Bomb). speed_scale: how much faster the
+## Battle items (ItemEffects) acting on this road. paint: lane -> the finger colour (0-4, or 5 for an
+## orange no note has of its own) its notes wear instead of their own (Paint Bomb). speed_scale: how much faster the
 ## notes travel (Turbo: same timing, half the warning). fog_depth: notes farther up the road than this
 ## stay hidden (Fog Bank; 0 for none).
 var paint: Dictionary = {}
@@ -57,7 +60,13 @@ const NOTE_HEIGHT := 0.3
 ## got lost in a rainbow and G and H came out maroon, close to a missed note's red (2026-11-10).
 ## 2% keeps every lane readable on all five roads without competing with the notes.
 const LANE_TINT := 0.02
+## Paint Bomb's sixth colour (paint 5), the orange sharps wore before they took their fingers' colours.
 const COLOR_SHARP := Color(1.0, 0.58, 0.18)
+## A sharp's cap, as dark as the top-row keys it is played on, and how much taller than a home note it stands.
+const COLOR_SHARP_CAP := Color(0.06, 0.05, 0.09)
+const SHARP_HEIGHT := 1.25
+## The note letters' outline, in font pixels at their size (110).
+const NOTE_LETTER_OUTLINE := 14
 const COLOR_MISS := Color(0.62, 0.14, 0.18)  # dark red: never mistaken for the pink of G and H
 const COLOR_HOT := Color(0.85, 0.98, 1.0)
 const COLOR_DEAD := Color(0.26, 0.28, 0.36)
@@ -81,6 +90,8 @@ class NoteView:
 	var label: Label3D
 	## The white halo plate under a power note's head; hidden on ordinary notes.
 	var aura: MeshInstance3D
+	## A sharp's dark cap, on top of its head; hidden on home notes.
+	var cap: MeshInstance3D
 	var note: Chart.Note
 
 
@@ -101,7 +112,15 @@ var _mat_bodies: Array[StandardMaterial3D] = []
 var _line_mat: StandardMaterial3D
 var _pulse: float = 0.0
 var _mat_sharp: StandardMaterial3D
-var _mat_body_sharp: StandardMaterial3D
+var _mat_sharp_cap: StandardMaterial3D
+## Sharps' rails: the line between two lanes, by edge (1-9: sharp lane SHARP_BASE + edge - 1 rides it),
+## with the material it wears at rest, and one rail material per finger.
+var _guides: Dictionary = {}
+var _rail_mats: Array[StandardMaterial3D] = []
+var _rails_on: Dictionary = {}
+## The sharps' letters drawn once below the road (_build_sharp_keys()), freed after the first frames.
+var _letters_warm: Label3D
+var _letters_warm_frames: int = 0
 var _mat_miss: StandardMaterial3D
 var _mat_hot: StandardMaterial3D
 var _mat_dead: StandardMaterial3D
@@ -135,6 +154,8 @@ func setup(chart: Chart) -> void:
 		_chords.append({"t": (notes[0] as Chart.Note).t, "notes": notes, "left": left, "right": right, "bar": null})
 	_build_materials()
 	_build_keyboard()
+	if letters:
+		_warm_letters()
 	_build_lane_guides()
 	_build_effects()
 	for i: int in 24:
@@ -315,6 +336,13 @@ func update_view(now: float, delta: float, holding: bool) -> void:
 	if _hold_light:
 		_hold_light.visible = holding and any_hold
 		_hold_light.position.x = hold_x
+	if not _guides.is_empty():
+		_update_rails()
+	if _letters_warm:
+		_letters_warm_frames += 1
+		if _letters_warm_frames > 3:
+			_letters_warm.queue_free()
+			_letters_warm = null
 	_pulse = maxf(_pulse - delta * 4.0, 0.0)
 	if _line_mat:
 		_line_mat.emission_energy_multiplier = 2.6 + 4.0 * _pulse
@@ -338,11 +366,13 @@ func _place(view: NoteView, now: float, speed: float) -> void:
 	view.label.visible = letters and show_letters and not hit and not missed
 	# A missed power note loses its halo, so the dark red of a miss reads the same as anywhere else.
 	view.aura.visible = n.power and not hit and not missed
+	view.cap.visible = KeyMap.is_sharp(n.lane) and not hit and not missed
 	if not hit:
 		view.head.position.z = z_head - HEAD_LENGTH * 0.5
 		view.aura.position.z = z_head - HEAD_LENGTH * 0.5
+		view.cap.position.z = z_head - HEAD_LENGTH * 0.5
 		view.head.material_override = _mat_miss if missed else _head_material(n)
-		view.label.position.z = z_head - HEAD_LENGTH * 0.5
+		view.label.position.z = z_head - HEAD_LENGTH * 0.3
 	if not n.is_hold:
 		view.body.visible = false
 		return
@@ -358,7 +388,7 @@ func _place(view: NoteView, now: float, speed: float) -> void:
 		elif missed or n.hold_state == Chart.HoldState.DROPPED:
 			view.body.material_override = _mat_dead
 		else:
-			view.body.material_override = _mat_body_sharp if KeyMap.is_sharp(n.lane) else _mat_bodies[KeyMap.finger_for(n.lane)]
+			view.body.material_override = _mat_bodies[mini(_paint_of(n.lane), _mat_bodies.size() - 1)]
 
 
 func _acquire(n: Chart.Note) -> void:
@@ -373,27 +403,41 @@ func _acquire(n: Chart.Note) -> void:
 		view.aura = MeshInstance3D.new()
 		view.aura.mesh = _box
 		view.aura.material_override = _mat_aura
+		view.cap = MeshInstance3D.new()
+		view.cap.mesh = _box
+		view.cap.material_override = _mat_sharp_cap
 		view.label = Label3D.new()
 		view.label.font_size = 110
 		view.label.pixel_size = 0.0095
-		view.label.modulate = Color(0.02, 0.1, 0.16)
-		view.label.outline_size = 0
+		# A thin dark outline: the letter stands against the dark road and its own head's glow both.
+		view.label.outline_size = NOTE_LETTER_OUTLINE
+		view.label.outline_modulate = Color(0.02, 0.03, 0.07, 0.9)
 		# Tilted up toward the camera: lying flat, far-off letters foreshortened into slivers.
 		view.label.rotation_degrees = Vector3(-50, 0, 0)
 		view.label.shaded = false
+		# Standing on the head from its bottom edge: centred on it, the tilted letter's lower half sank
+		# into the head and only its top showed, a D a dome and an R a D (2026-12-07, "unreadable").
+		view.label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		view.root.add_child(view.aura)
 		view.root.add_child(view.head)
+		view.root.add_child(view.cap)
 		view.root.add_child(view.body)
 		view.root.add_child(view.label)
 		add_child(view.root)
 		_shadowless(view.root)
 	else:
 		view = _pool.pop_back()
-	# Sharps are narrower, so a note on the line between two lanes never reads as either one.
-	var width: float = KEY_WIDTH * (0.5 if KeyMap.is_sharp(n.lane) else 0.84)
-	var height: float = NOTE_HEIGHT * (POWER_HEIGHT if n.power else 1.0)
+	# Sharps are narrower, so a note on the line between two lanes never reads as either one, and
+	# taller, standing up like the black keys they are played on.
+	var sharp: bool = KeyMap.is_sharp(n.lane)
+	var width: float = KEY_WIDTH * (0.5 if sharp else 0.84)
+	var height: float = NOTE_HEIGHT * maxf(POWER_HEIGHT if n.power else 1.0, SHARP_HEIGHT if sharp else 1.0)
 	view.head.scale = Vector3(width, height, HEAD_LENGTH)
 	view.head.position.y = height * 0.5
+	# The cap leaves a rim of the head's colour showing all round it.
+	view.cap.scale = Vector3(width * 0.8, 0.03, HEAD_LENGTH * 0.82)
+	view.cap.position.y = height + 0.015
+	view.cap.visible = sharp
 	# The halo: a flat white plate a little larger than the head, showing as a bright rim round it.
 	view.aura.scale = Vector3(width + 0.3, 0.05, HEAD_LENGTH + 0.3)
 	view.aura.position.y = 0.03
@@ -401,7 +445,9 @@ func _acquire(n: Chart.Note) -> void:
 	view.body.scale = Vector3(width * 0.46, 0.14, 1.0)
 	view.body.position.y = 0.09
 	view.label.text = KeyMap.label_for(n.lane)
-	view.label.position.y = height + 0.012
+	view.label.position.y = height + (0.05 if sharp else 0.01)
+	view.label.pixel_size = 0.0085 if sharp else 0.0105
+	view.label.modulate = _letter_color(n.lane, sharp)
 	view.note = n
 	view.root.visible = true
 	_active.append(view)
@@ -414,14 +460,47 @@ func _release(view: NoteView) -> void:
 
 
 func _head_material(n: Chart.Note) -> StandardMaterial3D:
-	if paint.has(n.lane):
-		var swapped: int = int(paint[n.lane])
-		if swapped >= KeyMap.FINGER_COLORS.size():
-			return _mat_sharp_power if n.power else _mat_sharp
-		return (_mat_heads_power if n.power else _mat_heads)[swapped]
-	if KeyMap.is_sharp(n.lane):
+	var colour: int = _paint_of(n.lane)
+	if colour >= KeyMap.FINGER_COLORS.size():
 		return _mat_sharp_power if n.power else _mat_sharp
-	return (_mat_heads_power if n.power else _mat_heads)[KeyMap.finger_for(n.lane)]
+	return (_mat_heads_power if n.power else _mat_heads)[colour]
+
+
+## A note's letter: its colour lifted most of the way to white, so it stays crisp under the bloom and
+## still says which finger. (Dark letters vanished on the index fingers' deep blue and, once the letters
+## stood clear of the heads, against the dark road: 2026-12-07, "unreadable ... true for other keys too".)
+func _letter_color(lane: int, _sharp: bool) -> Color:
+	var colour: int = _paint_of(lane)
+	var head: Color = KeyMap.FINGER_COLORS[colour] if colour < KeyMap.FINGER_COLORS.size() else COLOR_SHARP
+	return head.lerp(Color.WHITE, 0.6)
+
+
+## The colour a lane's notes wear: its finger's (0-4), or Paint Bomb's (0-5, 5 the orange).
+func _paint_of(lane: int) -> int:
+	return int(paint[lane]) if paint.has(lane) else KeyMap.finger_for(lane)
+
+
+## Lights the line under each sharp on the road in that sharp's colour (the rail to its key), and puts
+## the others back as they were.
+func _update_rails() -> void:
+	var lit: Dictionary = {}
+	for view: NoteView in _active:
+		var n: Chart.Note = view.note
+		if KeyMap.is_sharp(n.lane) and n.state == Chart.NoteState.PENDING and view.root.visible:
+			lit[n.lane - KeyMap.SHARP_BASE + 1] = _paint_of(n.lane)
+	for edge: int in _rails_on.keys():
+		if not lit.has(edge):
+			var guide: MeshInstance3D = _guides[edge]
+			guide.material_override = guide.get_meta("rest_material")
+			guide.scale.x = float(guide.get_meta("rest_width"))
+			_rails_on.erase(edge)
+	for edge: int in lit:
+		if not _guides.has(edge) or _rails_on.get(edge, -1) == lit[edge]:
+			continue
+		var rail: MeshInstance3D = _guides[edge]
+		rail.material_override = _rail_mats[mini(int(lit[edge]), _rail_mats.size() - 1)]
+		rail.scale.x = 0.07
+		_rails_on[edge] = lit[edge]
 
 
 ## Power chords on the road: each one's bar rides with its notes, greys if any note is missed and
@@ -612,9 +691,9 @@ func _emissive(color: Color, energy: float, alpha: float = 1.0) -> StandardMater
 	return mat
 
 
-## Sharps keep their orange, the cue for "top row"; home lanes take their finger's colour.
+## A lane's finger colour, sharps included (KeyMap.SHARP_FINGERS).
 func _lane_color(lane: int) -> Color:
-	return COLOR_SHARP if KeyMap.is_sharp(lane) else KeyMap.color_for(lane)
+	return KeyMap.color_for(lane)
 
 
 func _build_materials() -> void:
@@ -632,7 +711,10 @@ func _build_materials() -> void:
 	_mat_chord_bar = _emissive(COLOR_POWER, POWER_BAR_GLOW)
 	_mat_chord_dead = _emissive(COLOR_DEAD, 0.1, 0.7)
 	_mat_sharp = _emissive(COLOR_SHARP, 1.6)
-	_mat_body_sharp = _emissive(COLOR_SHARP, 0.55, 0.72)
+	_mat_sharp_cap = _emissive(COLOR_SHARP_CAP, 0.0)
+	_mat_sharp_cap.roughness = 0.6
+	for color: Color in KeyMap.FINGER_COLORS + [COLOR_SHARP]:
+		_rail_mats.append(_emissive(color, 0.8, 0.6))
 	_mat_miss = _emissive(COLOR_MISS, 0.7, 0.75)
 	_mat_hot = _emissive(COLOR_HOT, 3.4)
 	_mat_dead = _emissive(COLOR_DEAD, 0.08, 0.6)
@@ -693,6 +775,19 @@ func _build_keyboard() -> void:
 	add_child(line)
 
 
+## Every letter a note can carry, drawn once now at the notes' size and outline: a font draws a glyph the
+## first time it shows it and re-sends its whole page to the GPU, which the first sharp of a song did
+## mid-song (a 1024x1024 page each, 2026-12-07). Below the road, out of every view; freed by update_view().
+func _warm_letters() -> void:
+	var letters_now := Label3D.new()
+	letters_now.text = "WERTYUIOPASDFGHJKL;"
+	letters_now.font_size = 110
+	letters_now.outline_size = NOTE_LETTER_OUTLINE
+	letters_now.position = Vector3(0.0, -60.0, 0.0)
+	add_child(letters_now)
+	_letters_warm = letters_now
+
+
 ## The dark keys between the home keys, set back like a piano's black keys and
 ## labelled with the top-row letter that plays them. Only for charts with sharps.
 func _build_sharp_keys() -> void:
@@ -708,7 +803,7 @@ func _build_sharp_keys() -> void:
 		label.text = KeyMap.label_for(lane)
 		label.font_size = 96
 		label.pixel_size = 0.0075
-		label.modulate = COLOR_SHARP
+		label.modulate = KeyMap.color_for(lane).lerp(Color.WHITE, 0.3)
 		label.outline_size = 0
 		label.rotation_degrees = Vector3(-90, 0, 0)
 		label.shaded = false
@@ -717,6 +812,9 @@ func _build_sharp_keys() -> void:
 		label.visible = letters
 		add_child(label)
 		parts.append(label)
+		# Its finger's colour along the far edge, as on the home keys: the colour its notes come in.
+		parts.append(_part(_box, Vector3(KEY_WIDTH * 0.5, 0.04, 0.22), Vector3(x, 0.975, 0.0),
+			_emissive(KeyMap.color_for(lane), 1.1)))
 		_keys[lane] = {"material": mat, "pressed": 0, "wrong": 0.0, "parts": parts}
 
 
@@ -746,6 +844,11 @@ func _build_lane_guides() -> void:
 		guide.scale = Vector3(0.06 if middle else 0.03, 0.01, LENGTH + 4.0)
 		guide.position = Vector3(lane_x(edge) - KEY_WIDTH * 0.5, 0.012, -(LENGTH + 4.0) * 0.5)
 		add_child(guide)
+		# The line a sharp rides down: lit as its rail while one is on the road (_update_rails()).
+		if _chart.has_sharps():
+			guide.set_meta("rest_material", guide.material_override)
+			guide.set_meta("rest_width", guide.scale.x)
+			_guides[edge] = guide
 
 
 func _build_effects() -> void:

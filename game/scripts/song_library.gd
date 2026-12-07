@@ -78,7 +78,7 @@ static func _add(songs: Array[Dictionary], path: String) -> void:
 		# The space game radio station a song came from, if any (tools/importer/import_radio.sh).
 		"station": meta.get("station", ""),
 		# Per difficulty: Difficulty.rate's {"level", "score", "reasons", "peak_nps"}. Only for the
-		# levels the chart carries (Easy and Normal always; Hard where charted: "levels").
+		# levels the chart carries (Easy and Normal always; Hard and Expert where charted: "levels").
 		"ratings": _ratings_for(path, meta),
 		"levels": Chart.playable_levels(meta),
 	}
@@ -98,9 +98,21 @@ static func _ratings_for(path: String, meta: Dictionary) -> Dictionary:
 	return ratings
 
 
-## Whether a song has a chart at `difficulty` (Hard is missing from older charts).
+## Whether a song has a chart at `difficulty` (Hard and Expert are missing from some charts).
 static func has_level(song: Dictionary, difficulty: String) -> bool:
 	return (song.get("levels", ["easy", "normal"]) as Array).has(difficulty)
+
+
+## The level a song plays when `wanted` is chosen: `wanted` where it is charted, else the next level
+## down that is (Chart.FALLBACKS: Expert -> Hard -> Normal), else Normal. Menus and battles share it,
+## so a chosen Expert plays Hard on a song charted only that far, never Normal.
+static func playing_level(song: Dictionary, wanted: String) -> String:
+	if has_level(song, wanted):
+		return wanted
+	for other: String in Chart.FALLBACKS.get(wanted, []):
+		if has_level(song, other):
+			return other
+	return "normal"
 
 
 ## A song's level (1-10) at one difficulty, as a whole number for menus.

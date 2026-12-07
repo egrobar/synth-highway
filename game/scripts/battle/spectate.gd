@@ -73,6 +73,7 @@ func setup(stage: Stage, chart_path: String, level: String, theme: String, zero_
 	_clock = SongClock.new(_backing, _lead)
 	_clock.offset = offset
 	_clock.speed = _speed
+	_clock.pad = source.audio_pad
 	_clock.start_from(race_now() - DELAY)
 	_stage.world.settle()
 	_stage.world.set_target_speed(1.0)

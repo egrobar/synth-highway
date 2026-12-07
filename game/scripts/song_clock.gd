@@ -6,6 +6,13 @@ extends RefCounted
 ## during playback, time is read from what the audio hardware has actually
 ## played. There is also a manual mode, advanced by hand, so a bot can run a
 ## whole song deterministically in a headless test.
+##
+## Stems with silence before song time 0 (`pad`, the web build's: Chart.audio_pad) start during the
+## lead-in instead of at its end, as soon as the silence left covers what is left of it. In a browser
+## Godot copies a stem's whole decoded buffer every time it starts one (its JS getAudioBuffer ->
+## _duplicateAudioBuffer: 44-185 ms for both stems, longer songs longer), and at song time 0 that froze
+## the road just as the first notes came (2026-12-07, after v16). A drive's lead-in starts from
+## PlaySession's hold, so the copy now lands in the first frame after it, with the road still at rest.
 
 enum Mode { STOPPED, LEAD_IN, PLAYING, PAUSED }
 
@@ -28,6 +35,8 @@ var mode: Mode = Mode.STOPPED
 var manual: bool = false
 ## Player-calibrated seconds, added on top of the driver's reported latency.
 var offset: float = 0.0
+## Seconds of silence at the start of both stems, before song time 0 (Chart.audio_pad). 0: none.
+var pad: float = 0.0
 ## Practice runs play slower: the stems' pitch scale. Song time then passes at this
 ## fraction of real time, so everything measured in real seconds is scaled by it.
 var speed: float = 1.0
@@ -68,24 +77,26 @@ func start_from(position: float) -> void:
 		_manual_now = position
 		mode = Mode.PLAYING
 		return
-	if position < 0.0:
+	if position < -pad:
 		start(-position / speed)
 		return
 	# Seeded, so now() has a time even if the stems end at once (joined in the run's last seconds,
 	# after the audio but before the run ends): it then runs on with the wall clock.
 	_last = position - _total_latency()
 	_wall_usec = Time.get_ticks_usec()
-	AudioServer.lock()
-	_backing.play(position)
-	_lead.play(position)
-	AudioServer.unlock()
-	mode = Mode.PLAYING
+	_start_audio(position)
 
 
-## Call once per frame. Hands over from the silent lead-in to the audio.
+## Call once per frame. Hands over from the silent lead-in to the audio: at its end, or with padded
+## stems (`pad`) as soon as their silence covers what is left of it.
 func update() -> void:
-	if not manual and mode == Mode.LEAD_IN and Time.get_ticks_usec() >= _lead_in_end_usec:
-		_start_audio()
+	if manual or mode != Mode.LEAD_IN:
+		return
+	var left: float = float(_lead_in_end_usec - Time.get_ticks_usec()) / 1000000.0 * speed
+	if left <= 0.0:
+		_start_audio(0.0)
+	elif pad > 0.0 and left <= pad:
+		_start_audio(-left)
 
 
 func advance(dt: float) -> void:
@@ -107,7 +118,7 @@ func now() -> float:
 			var wall: int = Time.get_ticks_usec()
 			var dt: float = float(wall - _wall_usec) / 1000000.0
 			if _backing.playing:
-				var heard: float = _backing.get_playback_position() + AudioServer.get_time_since_last_mix() * speed - _total_latency()
+				var heard: float = _backing.get_playback_position() - pad + AudioServer.get_time_since_last_mix() * speed - _total_latency()
 				# Eased toward the audio, not set to it (CLOCK_EASE_S): see the constants.
 				var predicted: float = _last + dt * speed
 				if not eased or _last == -INF or _wall_usec == 0 or absf(heard - predicted) > CLOCK_SNAP_S:
@@ -173,11 +184,13 @@ func _total_latency() -> float:
 	return (AudioServer.get_output_latency() + offset) * speed
 
 
-func _start_audio() -> void:
+## Both stems from song time `position` (which may be before 0, down to -pad, inside the silence).
+func _start_audio(position: float) -> void:
+	var from: float = maxf(position + pad, 0.0)
 	# Locking the mixer guarantees both stems begin in the same mix, sample-aligned.
 	AudioServer.lock()
-	_backing.play()
-	_lead.play()
+	_backing.play(from)
+	_lead.play(from)
 	AudioServer.unlock()
 	mode = Mode.PLAYING
 

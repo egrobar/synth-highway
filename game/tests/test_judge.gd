@@ -223,6 +223,10 @@ func test_key_map() -> void:
 	check(j.wrong_presses == 1 and j.hits == 0, "the home key under a sharp does not play the sharp")
 	j.press(12, "r", 1.0)
 	check(j.hits == 1, "the sharp's own key plays it")
+	# Sharps wear the colour of the home key to their right (2026-12-07: all one orange was unreadable),
+	# so R is F's index blue and T, Y the index reach's colour, like G and H.
+	for i: int in 9:
+		check(KeyMap.color_for(KeyMap.SHARP_BASE + i) == KeyMap.color_for(i + 1), "sharp %s wears the colour of %s" % [KeyMap.label_for(KeyMap.SHARP_BASE + i), KeyMap.label_for(i + 1)])
 
 
 # ---------------------------------------------------------------- power chords (Hard)
@@ -303,6 +307,21 @@ func test_chart_levels_and_power_flags() -> void:
 	check(hard.notes[0].lane == 3 and hard.notes[1].lane == 6, "a chord's notes come in lane order")
 	var chords: Array = hard.power_chords()
 	check(chords.size() == 1 and (chords[0] as Array).size() == 2, "the two power notes make one chord")
+	# Expert (2026-12-07): asked of a chart without it, the next level down plays, Hard before Normal.
+	var stepped := Chart.load_file(path_three, "expert")
+	check(stepped.difficulty == "hard" and not Chart.playable_levels(three).has("expert"), "a chart without Expert plays Hard when Expert is asked for")
+	check(Chart.resolve_level(two, "expert") == "normal", "with neither Expert nor Hard, Expert plays Normal")
+	var four: Dictionary = three.duplicate(true)
+	four["difficulties"]["expert"] = [{"t": 1.0, "d": 0.2, "p": 61, "l": 12, "s": 1}]
+	var path_four := "user://test_levels_four.json"
+	_write_json(path_four, four)
+	var expert := Chart.load_file(path_four, "expert")
+	check(expert.difficulty == "expert" and Chart.playable_levels(four) == ["easy", "normal", "hard", "expert"], "a charted Expert loads as Expert")
+	check(Chart.level_letter("expert") == "X" and Chart.level_letter("easy") == "E", "Expert's grade letter is X, not a second E")
+	var song_three := {"levels": Chart.playable_levels(three)}
+	check(SongLibrary.playing_level(song_three, "expert") == "hard" and SongLibrary.playing_level(song_three, "easy") == "easy", "menus play the next level down")
+	check(SongLibrary.playing_level({"levels": ["easy", "normal", "expert"]}, "hard") == "normal", "a song with Expert but no Hard plays Normal for Hard")
+	DirAccess.remove_absolute(path_four)
 	var old := base.duplicate()
 	old["notes"] = [{"t": 1.0, "d": 0.2, "p": 60}]
 	check(Chart.resolve_level(old, "hard") == "normal" and Chart.resolve_level(old, "easy") == "normal", "a one-list chart plays its list for every level")

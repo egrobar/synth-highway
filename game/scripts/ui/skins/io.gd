@@ -347,10 +347,14 @@ func _mode(s: RouteScreen, rect: Rect2, card: Dictionary) -> void:
 	var x: float = rect.position.x + 18.0
 	var w: float = rect.size.x - 36.0
 	var name_color: Color = INK if on else LABEL
-	text(s, Rect2(x, y, w, heights[0]), str(card["name"]), name_font, 24, name_color)
-	text(s, Rect2(x, y, w, heights[0]), "LV %d" % int(card["level"]), name_font, 24, name_color, HORIZONTAL_ALIGNMENT_RIGHT)
+	# The level a size below the name since four cards share the row (2026-12-07): at the name's 24 px,
+	# "NORMAL" had to shrink to 14 beside "LV 4".
+	var level: String = "LV %d" % int(card["level"])
+	text(s, Rect2(x, y, w, heights[0]), level, name_font, 18, name_color, HORIZONTAL_ALIGNMENT_RIGHT)
+	text(s, Rect2(x, y, w, heights[0]), str(card["name"]), name_font,
+			name_size(card, name_font, 24, w, "LV %d", name_font, 18, 14), name_color)
 	y += heights[0] + 3.0
-	text(s, Rect2(x, y, w, heights[1]), str(card["counts"]), counts_font, 15, INK if on else BONE)
+	text(s, Rect2(x, y, w, heights[1]), fit_counts(card, counts_font, 15, w), counts_font, 15, INK if on else BONE)
 	y += heights[1] + 3.0
 	text(s, Rect2(x, y, w, heights[2]), str(card["keys"]), small_font, 13, INK if on else DIM)
 	y += heights[2] + 3.0

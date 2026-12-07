@@ -193,11 +193,14 @@ func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, op
 		clock = SongClock.new(_backing, _lead)
 		clock.offset = options.get("offset", 0.0)
 		clock.speed = _speed
+		clock.pad = chart.audio_pad
 		if options.get("clock_raw", false):
 			clock.eased = false  # --clock-raw: the audio time as read, for an A/B of the eased clock
 	# Read before the HUD is built: a practice battle's tag sits elsewhere (_build_hud).
 	_battle = options.get("battle", false)
 	_build_hud()
+	if not clock.manual:
+		_warm_glyphs()
 	if not _bot_name.is_empty():
 		_build_bot(_bot_name)
 	_world.set_target_speed(1.0)
@@ -219,6 +222,32 @@ func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, op
 		clock.pause()
 		_getting_ready = true
 		_ready_since_usec = Time.get_ticks_usec()
+
+
+## Draws every character each HUD line will show, once, on invisible copies of those lines, so the
+## fonts render their glyphs now rather than at the first hit. A font draws a glyph the first time it
+## shows it at a size and re-sends its whole 512x512 page to the GPU for each one: the first hit's
+## "PERFECT" and score sent eight pages in one frame, "HELD" three more (2026-12-07, after v16: "a bit
+## of a stall right when first notes came"). A copy draws (and frees itself) with its alpha at 0.
+func _warm_glyphs() -> void:
+	var lines: Array = [
+		[_judgement, "PERFECT GOOD MISS HELD LET GO"],
+		[_score_label, "0123456789"],
+		[_combo_label, "0123456789"],
+		[_multiplier_label, "x0123456789."],
+		[_milestone_label, "0123456789 COMBO"],
+		[_center_label, "0123456789 OUT OF GAS"],
+	]
+	for line: Array in lines:
+		var source: Label = line[0]
+		if source == null:
+			continue
+		var copy: Label = source.duplicate(0)
+		copy.text = line[1]
+		copy.visible = true
+		copy.modulate.a = 0.0
+		copy.draw.connect(copy.queue_free, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+		source.get_parent().add_child(copy)
 
 
 ## The run's HUD layer, for what a battle shows over the run (RivalBar).

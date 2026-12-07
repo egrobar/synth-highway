@@ -253,6 +253,9 @@ def write_chart(path: pathlib.Path, meta: dict, normal: list[dict]) -> dict:
     # here because it imports this module through stem_chart).
     from split_hard import add_hard
     chart = add_hard(chart)
+    # Expert takes the sharps; Normal and Hard play them on home keys (split_expert.py, 2026-12-07).
+    from split_expert import add_expert
+    chart = add_expert(chart)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(chart, indent=1))
     return chart

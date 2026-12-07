@@ -275,10 +275,13 @@ func _card(s: RouteScreen, rect: Rect2, card: Dictionary) -> void:
 	else:
 		box(s, rect, Color(FROST, 0.04), Color(FROST, 0.45), 2.0)
 	var name: String = str(card["name"]).capitalize()
-	text(s, Rect2(x, rect.position.y + 14, w, 34), name, font("Outfit", 400 if on else 300), 26, MINT if on else PALE)
-	text(s, Rect2(x, rect.position.y + 14, w, 34), "LV %d" % int(card["level"]), font("Azeret Mono"), 13, MINT if on else SAGE,
+	var name_font: Font = font("Outfit", 400 if on else 300)
+	var level: String = "LV %d" % int(card["level"])
+	text(s, Rect2(x, rect.position.y + 14, w, 34), name, name_font,
+			name_size(card, name_font, 26, w, "LV %d", font("Azeret Mono"), 13, 16, true), MINT if on else PALE)
+	text(s, Rect2(x, rect.position.y + 14, w, 34), level, font("Azeret Mono"), 13, MINT if on else SAGE,
 			HORIZONTAL_ALIGNMENT_RIGHT)
-	text(s, Rect2(x, rect.position.y + 66, w, 20), str(card["counts"]), font("Outfit"), 15,
+	text(s, Rect2(x, rect.position.y + 66, w, 20), fit_counts(card, font("Outfit"), 15, w), font("Outfit"), 15,
 			Color.WHITE if on else PALE)
 	text(s, Rect2(x, rect.position.y + 88, w, 18), str(card["keys"]), font("Outfit", 300), 14, MIST if on else SAGE)
 	var feel_w: float = w

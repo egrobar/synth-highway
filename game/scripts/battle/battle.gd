@@ -540,7 +540,7 @@ func draw() -> void:
 	var pool: Array = suggestions()
 	var song_id: String = str(pool[randi() % pool.size()])
 	var song: Dictionary = SongLibrary.find(song_id)
-	var level: String = difficulty if SongLibrary.has_level(song, difficulty) else "normal"
+	var level: String = SongLibrary.playing_level(song, difficulty)
 	var zero: int = Time.get_ticks_usec() + int((REVEAL_SECONDS + LEAD_SECONDS) * 1000000.0)
 	if transport == "wasd" and _wasd():
 		_wasd().set_lobby({"locked": true})

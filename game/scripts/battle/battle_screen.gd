@@ -24,7 +24,7 @@ extends Control
 signal acted(action: String, arg: Variant)
 
 const SEATS := 4
-const LEVELS: Array[String] = ["easy", "normal", "hard"]
+const LEVELS: Array[String] = ["easy", "normal", "hard", "expert"]
 
 var _content: Control
 var _input: LineEdit
@@ -187,13 +187,21 @@ func _draw_lobby(model: Dictionary) -> void:
 	# The level everyone plays: the host's choice.
 	var is_host: bool = bool(model.get("is_host", false))
 	_line("EVERYONE PLAYS", 488.0, 20, Ui.MUTED)
+	# One size for all four names, the widest's (the region's face decides which), so NORMAL and
+	# EXPERT do not come out smaller than EASY and HARD.
+	var pill_size: int = 28
+	for level: String in LEVELS:
+		var probe := Ui.shrink_to_fit(Ui.heading(level.to_upper(), 28, Ui.TEXT), 116.0, 20)
+		pill_size = mini(pill_size, probe.get_theme_font_size("font_size"))
+		probe.free()
 	for i: int in LEVELS.size():
 		var level: String = LEVELS[i]
 		var on: bool = level == str(model.get("difficulty", "normal"))
 		var pill := Ui.card(on)
 		# Left of centre, with Practice to their right (it was centred before Practice came, 2026-12-02).
-		var px: float = -500.0 + i * 186.0
-		Ui.anchor(pill, 0.5, 0.0, 0.5, 0.0, px, 520, px + 170, 574)
+		# Four since Expert came (2026-12-07): 136 wide, where three were 170.
+		var px: float = -500.0 + i * 146.0
+		Ui.anchor(pill, 0.5, 0.0, 0.5, 0.0, px, 520, px + 136, 574)
 		if is_host:
 			_clickable(pill, "difficulty", level)
 		else:
@@ -201,14 +209,15 @@ func _draw_lobby(model: Dictionary) -> void:
 			if not on:
 				pill.modulate.a = 0.45
 		_content.add_child(pill)
-		var text := Ui.heading(level.to_upper(), 28, Ui.ACCENT if on else Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+		var text := Ui.heading(level.to_upper(), pill_size, Ui.ACCENT if on else Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 		Ui.anchor(text, 0.0, 0.0, 1.0, 1.0, 0, 8, 0, -8, HORIZONTAL_ALIGNMENT_CENTER)
+		text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER  # below 28 px it sat high in the pill
 		pill.add_child(text)
 	# Practice, as on the route: no one runs out of gas, at the speed it names. The host's P steps it.
 	var practice: Dictionary = model.get("practice", {"on": false, "text": "off"})
 	var practising: bool = bool(practice.get("on", false))
 	var practice_pill := Ui.card(practising, Ui.WARM)
-	Ui.anchor(practice_pill, 0.5, 0.0, 0.5, 0.0, 80, 520, 500, 574)
+	Ui.anchor(practice_pill, 0.5, 0.0, 0.5, 0.0, 96, 520, 500, 574)
 	if is_host:
 		_clickable(practice_pill, "practice")
 	else:

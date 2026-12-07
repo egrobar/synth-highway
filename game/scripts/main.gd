@@ -9,9 +9,11 @@ extends Node
 ## the results screen after running out of gas): no fail, optionally slower, never
 ## saved. A player with no saved runs starts on Easy.
 ##
-## Three levels, Easy, Normal and Hard (TAB cycles them on the route). Hard is missing from
-## charts made before it: the chosen level is kept as the player's preference, and a song
-## without Hard shows and plays Normal while its Hard card reads "not charted yet".
+## Four levels, Easy, Normal, Hard and Expert (TAB cycles them on the route). Hard leans on more
+## notes and harder riffs with only a few sharps; Expert is where the sharps live (2026-12-07,
+## tools/song/split_expert.py). Some charts lack Hard or Expert: the chosen level is kept as the
+## player's preference, a song without it shows and plays the next level down
+## (SongLibrary.playing_level), and the missing card reads "not charted yet".
 ##
 ## The route screen shows everything at once: a strip of regions along the top,
 ## the selected region's songs in the middle, and the selected song's details on
@@ -35,9 +37,9 @@ extends Node
 ## (BattleSpectate, Screen.SPECTATE) until nobody is left driving, then the standings.
 ##
 ## Options for automated checks, passed after "--" on the command line:
-##   --bot=perfect|tapper|sloppy|afk  --song=<id>  --difficulty=easy|normal|hard
+##   --bot=perfect|tapper|sloppy|afk  --song=<id>  --difficulty=easy|normal|hard|expert
 ##       play a song with a bot through the real input path (add --fast for headless, no audio);
-##       --difficulty also picks the level the route opens on. A song without Hard plays Normal,
+##       --difficulty also picks the level the route opens on. A song without it plays the next level down,
 ##       and the printed RESULT's "difficulty" says which level actually played.
 ##   --muted                silence output (timing still runs on the real device)
 ##   --shots=DIR [--shot-at=SECONDS]   screenshots during a real-time bot run
@@ -689,11 +691,12 @@ func _home_row_guide(top: float) -> Control:
 	var note := Ui.shrink_to_fit(Ui.label("Notes arrive in the colour of the finger that plays them. Index fingers reach for G and H; Easy never uses them.", 24, Ui.MUTED, HORIZONTAL_ALIGNMENT_CENTER), 1120.0, 16)
 	Ui.anchor(note, 0.0, 0.0, 1.0, 0.0, -100, 140, 100, 176, HORIZONTAL_ALIGNMENT_CENTER)
 	box.add_child(note)
-	var sharps := Ui.shrink_to_fit(Ui.label("On Normal and Hard, sharps arrive in orange: play them on the row above, W E R T Y U I O P, between the home keys.", 24, Color(1.0, 0.62, 0.25), HORIZONTAL_ALIGNMENT_CENTER), 1200.0, 16)
+	# Sharps took their key's finger colour on 2026-12-07 (all orange was unreadable) and live on Expert.
+	var sharps := Ui.shrink_to_fit(Ui.label("Expert adds sharps between the home keys: play them on the row above, W to P.", 24, Ui.ACCENT, HORIZONTAL_ALIGNMENT_CENTER), 1200.0, 16)
 	Ui.anchor(sharps, 0.0, 0.0, 1.0, 0.0, -140, 178, 140, 214, HORIZONTAL_ALIGNMENT_CENTER)
 	box.add_child(sharps)
 	# Hard's new thing, in the power chords' own white.
-	var power := Ui.shrink_to_fit(Ui.label("On Hard, power chords: notes joined by a white bar. Strike them together.", 24, Highway.COLOR_POWER, HORIZONTAL_ALIGNMENT_CENTER), 1200.0, 16)
+	var power := Ui.shrink_to_fit(Ui.label("On Hard and Expert, power chords: notes joined by a white bar. Strike them together.", 24, Highway.COLOR_POWER, HORIZONTAL_ALIGNMENT_CENTER), 1200.0, 16)
 	Ui.anchor(power, 0.0, 0.0, 1.0, 0.0, -140, 216, 140, 252, HORIZONTAL_ALIGNMENT_CENTER)
 	box.add_child(power)
 	return box
@@ -897,7 +900,7 @@ func _route_model(message: String) -> Dictionary:
 		cards = _difficulty_cards(song)
 		if _battle_pick:
 			# The level everyone races is the host's: show that one as chosen.
-			var racing: String = Battle.difficulty if SongLibrary.has_level(song, Battle.difficulty) else "normal"
+			var racing: String = SongLibrary.playing_level(song, Battle.difficulty)
 			for card: Dictionary in cards:
 				card["selected"] = str(card["key"]) == racing
 	var practising: bool = _practice_step > 0
@@ -918,14 +921,12 @@ func _route_model(message: String) -> Dictionary:
 	}
 
 
-## The level a song plays at: the chosen one, or Normal where the song has no Hard chart yet.
+## The level a song plays at: the chosen one, or the next level down the song has (Expert -> Hard -> Normal).
 func _level_for(song: Dictionary) -> String:
-	if SongLibrary.has_level(song, _difficulty):
-		return _difficulty
-	return "normal"
+	return SongLibrary.playing_level(song, _difficulty)
 
 
-## The chosen level moved on by `step` (TAB: Easy, Normal, Hard, round again), skipping a level
+## The chosen level moved on by `step` (TAB: Easy, Normal, Hard, Expert, round again), skipping a level
 ## the song has no chart for.
 func _cycle_difficulty(song: Dictionary, step: int) -> String:
 	var at: int = maxi(Chart.DIFFICULTIES.find(_difficulty if song.is_empty() else _level_for(song)), 0)
@@ -936,12 +937,12 @@ func _cycle_difficulty(song: Dictionary, step: int) -> String:
 	return _difficulty
 
 
-## "E– N– H–", with each difficulty's best grade in place of the dash once it has one.
+## "E– N– H– X–", with each difficulty's best grade in place of the dash once it has one.
 func _grades_text(song: Dictionary) -> String:
 	var parts: Array[String] = []
 	for level: String in Chart.DIFFICULTIES:
 		var grade: String = str(_save.best_for(song["id"], level).get("grade", ""))
-		parts.append("%s%s" % [level.left(1).to_upper(), (" " + grade) if not grade.is_empty() else RouteSkin.DASH])
+		parts.append("%s%s" % [Chart.level_letter(level), (" " + grade) if not grade.is_empty() else RouteSkin.DASH])
 	return " ".join(parts)
 
 
@@ -951,9 +952,9 @@ func _dial_frequency(index: int, count: int) -> String:
 	return str(int(round(lerpf(540.0, 1600.0, t) / 10.0)) * 10)
 
 
-## The Easy, Normal and Hard cards: level, notes and holds, which keys, and what makes it hard.
-## A level the song has no chart for (Hard, on charts made before it) is {"available": false}.
-## Three cards share the space two had, so the keys line is short ("10 keys + 12 sharps").
+## The Easy, Normal, Hard and Expert cards: level, notes and holds, which keys, and what makes it hard.
+## A level the song has no chart for (Hard or Expert, on some charts) is {"available": false}.
+## Four cards share the space two once had, so the keys line is short ("Adds 12 sharps").
 func _difficulty_cards(song: Dictionary) -> Array:
 	var cards: Array = []
 	var meta: Dictionary = Chart.read_meta(song["path"])
@@ -978,11 +979,12 @@ func _difficulty_cards(song: Dictionary) -> Array:
 				reach = true
 			if int(n.get("pw", 0)) == 1:
 				power_times[snappedf(float(n["t"]), Chart.CHORD_SECONDS)] = true
+		# Short: four cards share the zone since Expert came (2026-12-07); "10 keys, adds G and H" was cut.
 		var keys: String = "8 resting keys"
 		if sharps > 0:
-			keys = "10 keys + %d sharp%s" % [sharps, "" if sharps == 1 else "s"]
+			keys = "Adds %d sharp%s" % [sharps, "" if sharps == 1 else "s"]
 		elif reach:
-			keys = "10 keys, adds G and H"
+			keys = "Adds G and H"
 		var rating: Dictionary = (song.get("ratings", {}) as Dictionary).get(level, {})
 		var reasons: Array = (rating.get("reasons", []) as Array).duplicate()
 		# Power chords are rare by design (the biggest hits only), so the rating never names them;
@@ -997,6 +999,14 @@ func _difficulty_cards(song: Dictionary) -> Array:
 		cards.append({"name": level.to_upper(), "key": level, "available": true, "level": Difficulty.level_of(rating),
 			"notes": notes.size(), "holds": holds, "counts": counts, "keys": keys, "sharps": sharps, "power": power_times.size(),
 			"feel": feel, "selected": level == playing, "best": str(_save.best_for(song["id"], level).get("grade", ""))})
+	# Every card's counts line, so a skin drops the holds from every card or none (RouteSkin.fit_counts),
+	# never from just the busier levels. All of them: which is widest depends on the skin's face.
+	var all_counts: Array[String] = []
+	for card: Dictionary in cards:
+		if bool(card["available"]):
+			all_counts.append(str(card["counts"]))
+	for card: Dictionary in cards:
+		card["counts_all"] = all_counts
 	return cards
 
 
@@ -1280,8 +1290,9 @@ func _on_import_finished(chart_path: String) -> void:
 	var levels: Dictionary = meta.get("difficulties", {})
 	var ready: String = "Ready: \"%s\", %d notes on Normal, %d on Easy" % [meta.get("title", ""),
 		(levels.get("normal", []) as Array).size(), (levels.get("easy", []) as Array).size()]
-	if Chart.has_level(meta, "hard"):
-		ready += ", %d on Hard" % (levels["hard"] as Array).size()
+	for level: String in ["hard", "expert"]:
+		if Chart.has_level(meta, level):
+			ready += ", %d on %s" % [(levels[level] as Array).size(), level.capitalize()]
 	_show_route(ready)
 	print("IMPORTED ", chart_path)
 	if _options.has("import-file"):

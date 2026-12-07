@@ -226,9 +226,14 @@ func _plate(s: RouteScreen, rect: Rect2, card: Dictionary) -> void:
 	# 20 px slab on a 207 px plate: at the design's 22, "NORMAL" ran into "Lv 8".
 	var x: float = r.position.x + 16.0
 	var w: float = r.size.x - 32.0
-	text(s, Rect2(x, r.position.y + 12, w, 28), str(card["name"]), font("Alfa Slab One"), 20, INK)
-	text(s, Rect2(x, r.position.y + 12, w, 28), "Lv %d" % int(card["level"]), font("Alfa Slab One"), 20, INK, HORIZONTAL_ALIGNMENT_RIGHT)
-	text(s, Rect2(x, r.position.y + 46, w, 22), str(card["counts"]), font("Oswald", 500), 15, INK)
+	# The level a size below the name since four plates share the row (2026-12-07): the slab is wide,
+	# and beside a 20 px "Lv 4" the names had to drop to 13.
+	var slab: Font = font("Alfa Slab One")
+	var level: String = "Lv %d" % int(card["level"])
+	text(s, Rect2(x, r.position.y + 12, w, 28), level, slab, 15, INK, HORIZONTAL_ALIGNMENT_RIGHT)
+	text(s, Rect2(x, r.position.y + 12, w, 28), str(card["name"]), slab,
+			name_size(card, slab, 20, w, "Lv %d", slab, 15, 13), INK)
+	text(s, Rect2(x, r.position.y + 46, w, 22), fit_counts(card, font("Oswald", 500), 15, w), font("Oswald", 500), 15, INK)
 	text(s, Rect2(x, r.position.y + 70, w, 20), str(card["keys"]), font("Oswald"), 14, INK if on else Color("#5A4636"))
 	var feel_w: float = w
 	if not str(card["best"]).is_empty():

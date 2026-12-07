@@ -150,7 +150,8 @@ static func _normalised(raw_notes: Array) -> Array:
 		if sharp:
 			var index: int = clampi(lane - KeyMap.SHARP_BASE, 0, KeyMap.SHARP_FINGERS.size() - 1)
 			entry["hand"] = SHARP_HANDS[index]
-			entry["finger"] = KeyMap.SHARP_FINGERS[index]
+			# The index finger's reach (T and Y) is the index finger, as on the home row (G and H).
+			entry["finger"] = mini(KeyMap.SHARP_FINGERS[index], 3)
 			entry["row"] = 1
 			entry["x"] = float(index) + 0.5
 		else:

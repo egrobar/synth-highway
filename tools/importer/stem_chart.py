@@ -1,4 +1,4 @@
-"""Charts a built-in song from its Suno stems: Easy, Normal and Hard, tied to the music.
+"""Charts a built-in song from its Suno stems: Easy, Normal, Hard and Expert, tied to the music.
 
 Playtest (2026-11-11): "the notes aren't super well tied to the songs ... on easy felt almost
 random. the big note hits often didn't have one." The first importer guessed the tune out of
@@ -19,7 +19,9 @@ player hears:
             phrase starts, melodic peaks and nearness to a big hit
   tiers     Hard: the whole line, with fills and power chords; Normal and Easy keep the most
             salient notes, each thinned until tools/song/difficulty.py (the game's model) puts
-            it in its band: Easy 1-3.5, Normal 3.5-6.5, Hard 6.5 and up
+            it in its band: Easy 1-3.5, Normal 3.5-6.5, Hard 6.5 and up. Then
+            tools/song/split_expert.py makes Expert (that line with every sharp) and moves the
+            sharps onto home keys on Normal and Hard (a few stay on Hard)
   audio     lead.ogg is whichever stem leads each bar (so a hit plays what you just played),
             backing.ogg is everything else; both Ogg Vorbis as before
 
@@ -544,6 +546,9 @@ def chart_song(song_id: str, keep_audio: bool = False, source: str = "suno") -> 
     chart = {**meta, "lanes": "home_row",
              "difficulties": {"easy": public(easy), "normal": public(normal), "hard": public(hard)},
              "notes": public(normal)}
+    # Expert takes the sharps; Normal and Hard play them on home keys (tools/song/split_expert.py).
+    import split_expert
+    chart = split_expert.add_expert(chart)
     chart_path.write_text(json.dumps(chart, indent=1))
     if not keep_audio:
         write_audio(song_id, files, leads)

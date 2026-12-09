@@ -27,10 +27,12 @@ const HOMING: Array[int] = [3, 6]
 ## which finger moves before the eye has worked out which of ten lanes it is in.
 const HOME_FINGERS: Array[int] = [0, 1, 2, 3, 4, 4, 3, 2, 1, 0]
 ## The top-row keys W E R T Y U I O P, by standard touch-typing fingering, T and Y on the index
-## finger's reach like G and H. A sharp wears its finger's colour (2026-12-07, Evan: sharps were "all
-## same color", orange, and which key each was "unreadable"), and that is the colour of the home key
-## to its right: W is S's yellow, E D's green, R F's blue, T and Y pink, U blue, I green, O yellow,
-## P purple. Neighbouring sharps never share a colour except T and Y, as G and H don't.
+## finger's reach like G and H. What the finger load counts (Difficulty), what a sharp's rail and hit
+## burst light in, and what Paint Bomb repaints. A sharp's head is not one colour: it is cut on a slant
+## into the colours of the two home keys it sits between (sharp_sides(): W is A's purple and S's yellow),
+## like the black key between them (2026-12-09, Evan: "a diagonally sliced one sharing colors from its
+## left right under keys"). Until then each wore its finger's colour, the home key's to its right
+## (2026-12-07, when they went from "all same color" orange to readable).
 const SHARP_FINGERS: Array[int] = [1, 2, 3, 4, 4, 3, 2, 1, 0]
 const FINGER_NAMES: Array[String] = ["pinky", "ring", "middle", "index", "index reach"]
 ## Chosen to stay apart from each other and from the red of a miss.
@@ -38,12 +40,15 @@ const FINGER_NAMES: Array[String] = ["pinky", "ring", "middle", "index", "index 
 ## same pale mint (Evan, 2026-12-02: "the green and light blue D F keys are slightly too similar").
 ## Index is now a deep blue and middle a green with no blue in it, so they differ in brightness as well
 ## as hue; pinky's violet leans further to purple to stay clear of the new blue.
+## G and H were pink, too near the pinkies' purple at the two ends of the row (2026-12-09, Evan: "still
+## bit too close to the a; keys"): now orange, the one hue left between the yellow and a miss's dark red,
+## and as far from their neighbours F and J's blue as a colour can be.
 const FINGER_COLORS: Array[Color] = [
 	Color(0.8, 0.42, 1.0),    # pinky: purple
 	Color(1.0, 0.88, 0.3),    # ring: yellow
 	Color(0.36, 1.0, 0.3),    # middle: green
 	Color(0.16, 0.42, 1.0),   # index: blue
-	Color(1.0, 0.45, 0.8),    # index reach (G, H): pink
+	Color(1.0, 0.4, 0.04),    # index reach (G, H): orange, red enough to stay orange under the glow
 ]
 
 
@@ -68,6 +73,14 @@ static func finger_for(lane: int) -> int:
 
 static func color_for(lane: int) -> Color:
 	return FINGER_COLORS[finger_for(lane)]
+
+
+## The two home lanes a sharp sits between, left then right (W: A and S). Home lanes are their own both sides.
+static func sharp_sides(lane: int) -> Vector2i:
+	if not is_sharp(lane):
+		return Vector2i(lane, lane)
+	var i: int = clampi(lane - SHARP_BASE, 0, SHARPS.size() - 1)
+	return Vector2i(i, i + 1)
 
 
 static func key_for(lane: int) -> Key:

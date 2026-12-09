@@ -7,9 +7,10 @@ follows one set of playability rules.
 
 Chart file format (game/data/songs/<id>.json, or user://songs/<id>/chart.json):
   id, title, theme, bpm, beats_per_bar, beat_offset, duration, backing, lead,
-  sections, source ("builtin" or "imported"), lanes ("home_row"), difficulties {easy, normal[, hard]}
-  (each note {t, d, p, l}: seconds, seconds, MIDI pitch, home-row lane 0-9), and
-  notes (a copy of normal, for older readers).
+  sections, source ("builtin" or "imported"), lanes ("home_row"), difficulties {easy, normal[, hard,
+  expert]} (each note {t, d, p, l}: seconds, seconds, MIDI pitch, home-row lane 0-9; optional s sharp,
+  pw power chord, f added by pace_hard.py), notes (a copy of normal, for older readers), and paced
+  (pace_hard.py's record of what it changed, so it can be undone and re-run).
 Score event format (for tools/song/render_score.scd): [time, instrument, midi, seconds, amp, pan]
 """
 from __future__ import annotations
@@ -256,6 +257,10 @@ def write_chart(path: pathlib.Path, meta: dict, normal: list[dict]) -> dict:
     # Expert takes the sharps; Normal and Hard play them on home keys (split_expert.py, 2026-12-07).
     from split_expert import add_expert
     chart = add_expert(chart)
+    # Last: a gentler opening on Normal, Hard and Expert, and fills and hold taps that pace Hard and
+    # Expert (pace_hard.py, playtest 2026-12-09). It reads the song's stems or backing if it has any.
+    from pace_hard import pace
+    chart = pace(chart)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(chart, indent=1))
     return chart

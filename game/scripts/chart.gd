@@ -40,6 +40,10 @@ class Note:
 	var sustained: float = 0.0
 	## Part of a power chord ("pw": 1): drawn joined to the chord's other notes.
 	var power: bool = false
+	## A note a battle item put on the road, outside the chart (Judge.extras, ItemNotes): "hail" (a
+	## Hailstorm note: hit it or lose your combo) or "mine" (a Minefield mine: don't press its key). "" for
+	## the chart's own notes.
+	var extra: String = ""
 
 	func _init(start: float, length: float, midi_pitch: int, home_lane: int = -1, sharp: bool = false,
 			is_power: bool = false) -> void:

@@ -160,6 +160,8 @@ var _chord_of: Dictionary = {}
 var _chord_hits: Dictionary = {}
 
 const HANDS_TEXT := "Hands on the home row:  A S D F      J K L ;"
+## Under the pause and battle menus: − and + set the volume any time (main.gd), even mid-song.
+const VOLUME_TEXT := "−  +   volume, any time"
 
 
 func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, options: Dictionary) -> void:
@@ -182,6 +184,12 @@ func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, op
 	judge.note_missed.connect(_on_note_missed)
 	judge.wrong_key.connect(_on_wrong_key)
 	judge.hold_ended.connect(_on_hold_ended)
+	# Battle items' notes (Judge.extras): a Hailstorm note hit or missed, a mine set off, and new ones
+	# for the bot to play.
+	judge.extra_hit.connect(_on_extra_hit)
+	judge.extra_missed.connect(_on_extra_missed)
+	judge.mine_struck.connect(_on_mine_struck)
+	judge.extras_added.connect(_on_extras_added)
 	judge.ran_out_of_fuel.connect(_on_out_of_fuel)
 	_highway.reset_run()
 	if options.get("manual", false):
@@ -611,7 +619,7 @@ func _pause() -> void:
 	]
 	if Ui.can_quit():  # in a browser, quitting freezes the page instead of closing it
 		items.append({"text": "Quit game", "key": KEY_Q, "key_text": "Q", "action": func() -> void: get_tree().quit()})
-	_pause_menu = MenuOverlay.new().setup("PAUSED", items, _start_count_in, Ui.ACCENT, HANDS_TEXT,
+	_pause_menu = MenuOverlay.new().setup("PAUSED", items, _start_count_in, Ui.ACCENT, HANDS_TEXT + "\n" + VOLUME_TEXT,
 		func() -> void: _play(_sfx, "ui"))
 	_hud.add_child(_pause_menu)
 
@@ -629,7 +637,11 @@ func _battle_key(code: Key) -> bool:
 		return _battle_menu.handle_key(KEY_ESCAPE if code == KEY_BACKSPACE else code)
 	if code != KEY_ESCAPE and code != KEY_BACKSPACE:
 		return false
-	var host: bool = Battle.is_host()
+	# The Battle autoload looked up when needed, not named: a test that runs a song without the game
+	# around it (tests/bot_song.gd, a -s script) compiles this file before autoloads exist, and the bare
+	# name stopped it compiling at all (broken since v18, found 2026-12-09).
+	var battle: Node = get_node("/root/Battle")
+	var host: bool = battle.is_host()
 	var items: Array[Dictionary] = [
 		{"text": "Keep racing", "key_text": Ui.back_key(), "action": _close_battle_menu},
 	]
@@ -637,13 +649,13 @@ func _battle_key(code: Key) -> bool:
 	if host:
 		items.append({"text": "End the song", "key": KEY_X, "key_text": "X", "action": func() -> void:
 			_close_battle_menu()
-			Battle.end_race()})
+			battle.end_race()})
 		items.append({"text": "Close the lobby", "key": KEY_Q, "key_text": "Q", "action": func() -> void: quit_to_menu.emit()})
 		note = "End the song: everyone goes to the standings.\nClose the lobby: the battle ends for everyone."
 	else:
 		items.append({"text": "Leave the lobby", "key": KEY_Q, "key_text": "Q", "action": func() -> void: quit_to_menu.emit()})
 	_battle_menu = MenuOverlay.new().setup("STILL RACING", items, _close_battle_menu, Ui.ACCENT,
-		note, func() -> void: _play(_sfx, "ui"))
+		note + "\n" + VOLUME_TEXT, func() -> void: _play(_sfx, "ui"))
 	_hud.add_child(_battle_menu)
 	return true
 
@@ -733,6 +745,48 @@ func _on_wrong_key(lane: int) -> void:
 	_break_streak()
 	_highway.flash_wrong(lane)
 	_play(_sfx, "wrong")
+
+
+## A Hailstorm note hit: it bursts like a note, keeps the combo going, and scores nothing (Judge).
+func _on_extra_hit(n: Chart.Note) -> void:
+	_miss_run = 0
+	_highway.celebrate(n.lane, n.verdict == "perfect")
+	_flash_judgement("DODGED", Color(0.7, 0.9, 1.0))
+
+
+## A Hailstorm note let by: the combo goes (Judge) and the road jolts like a miss, but the melody plays on
+## and it is no "trouble key" on the results: the chart's own notes are what those coach.
+func _on_extra_missed(_n: Chart.Note) -> void:
+	_break_streak()
+	if _stage:
+		_stage.jolt(0.5)
+	_flash_judgement("MISS", Color(1.0, 0.34, 0.46))
+
+
+## A mine set off: a blast on its key (Highway), the combo gone, a jolt, and some gas.
+func _on_mine_struck(_n: Chart.Note) -> void:
+	_break_streak()
+	if _stage:
+		_stage.jolt(1.0)
+	_flash_judgement("BOOM", Color(1.0, 0.45, 0.2))
+	_play(_sfx, "wrong")
+
+
+## A battle bot plays Hailstorm notes like the chart's, by its profile, and leaves mines alone.
+func _on_extras_added(added: Array) -> void:
+	if _bot_name.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(chart.notes.size() + added.size())
+	for n: Chart.Note in added:
+		if n.extra != "hail" or _bot_name == "afk" or (_bot_name == "sloppy" and rng.randf() < 0.1):
+			continue
+		var press: float = n.t + (rng.randf_range(-0.12, 0.12) if _bot_name == "sloppy" else 0.0)
+		_bot_actions.append([press, true, n.lane])
+		_bot_actions.append([press + 0.06, false, n.lane])
+	var pending: Array = _bot_actions.slice(_bot_index)
+	pending.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	_bot_actions = _bot_actions.slice(0, _bot_index) + pending
 
 
 func _on_hold_ended(n: Chart.Note, completed: bool) -> void:

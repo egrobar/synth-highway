@@ -1,4 +1,4 @@
-[gd_resource type="AudioBusLayout" load_steps=2 format=3]
+[gd_resource type="AudioBusLayout" format=3 uid="uid://cv6obyvwyc5hd"]
 
 [sub_resource type="AudioEffectPitchShift" id="AudioEffectPitchShift_stems"]
 resource_name = "PitchShift"

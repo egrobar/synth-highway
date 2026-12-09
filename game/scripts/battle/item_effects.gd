@@ -11,7 +11,18 @@ extends Node
 ##   Blackout    the lights go out: everything dims to a faint glow (an overlay under the HUD).
 ##   Wobble      the road sways and rolls like a ship (Stage.wobble).
 ##   Gas Leak    a third of your gas, at once; never below 10%, so it can't end your run by itself.
-## Boosts you use: Nitro (points x3: Judge.boost) and Shield (blocks the next attack, 30 s).
+##   Rollercoaster  the note track rises into hills riding toward you: notes dip out of sight behind a
+##               crest and pop over it; flat near the keys (Highway.hills).
+##   Pinball     notes bounce off the road's sides and are back in their lane over a second before the
+##               line (Highway.pinball).
+##   Yo-Yo       the road surges and stalls, the gaps between notes stretching and squashing; every note
+##               still lands on its beat (Highway.start_warp).
+##   Hailstorm   extra notes on the beat between yours: hit them or lose the combo (ItemNotes, Judge.extras).
+##   Minefield   mines roll down the lanes beside the tune: press a mine's key as it crosses and it costs
+##               gas and the combo (ItemNotes).
+##   Laser Show, Fireworks, Confetti  shows, like the Disco Ball: lasers sweep across the road from the
+##               far end, fireworks burst over it, confetti drifts down in front of it.
+## There are no boosts since 2026-12-09 (Evan: Shield "lame", "buffs just arent that fun").
 ## An attack that lands also announces itself (announce): its icon and name punch in across the
 ## middle of the screen with who sent it, and the screen's edges flash, so a hit is felt the moment it
 ## arrives rather than noticed a second later (Evan, 2026-12-02: "items can be more impactful").
@@ -26,8 +37,9 @@ extends Node
 ## (15 until 2026-12-02; 11 is about two thirds of a second's warning, a real squint.)
 const FOG_DEPTH := 11.0
 const EASE := 0.6
-## Points while Nitro runs (2 until 2026-12-02).
-const NITRO_BOOST := 3.0
+## How long the road-moving items take to come in and go: hills that rose in 0.6 s jerked the notes up.
+const COASTER_EASE := 1.2
+const PINBALL_EASE := 0.8
 const FEED_SECONDS := 3.2
 const FEED_MAX := 3
 
@@ -37,7 +49,8 @@ var _judge: Judge
 var _hud: CanvasLayer
 ## id -> seconds left, for what is running on this road.
 var _left: Dictionary = {}
-var shielded: bool = false
+## id -> seconds it has run so far (_strength() eases in from it; landing again does not reset it).
+var _ran: Dictionary = {}
 var _effects_root: Node3D
 var _disco: Node3D
 var _disco_ball: MeshInstance3D
@@ -47,16 +60,19 @@ var _disco_pools: Array[MeshInstance3D] = []
 ## The fog: three soft layers a few metres apart, so it has depth rather than reading as one wall.
 var _fog_layers: Array[MeshInstance3D] = []
 var _fog_wall: MeshInstance3D
-var _barrier: MeshInstance3D
 var _blackout: ColorRect
+## The shows: laser beams (pivots at the far end), firework bursts (and the seconds to the next), confetti.
+var _lasers: Node3D
+var _laser_beams: Array[Node3D] = []
+var _fireworks: Array[CPUParticles3D] = []
+var _next_firework: float = 0.0
+var _confetti: CPUParticles3D
 var _overlay_layer: CanvasLayer
 var _env: Environment
 var _fog_density: float = 0.0
 var _time: float = 0.0
 var _rng := RandomNumberGenerator.new()
 var _feed: Array[Control] = []
-## Seconds left of the Shield's flash as it takes a hit (then it is gone).
-var _barrier_flash: float = 0.0
 ## The hit announcement on screen (announce), if any.
 var _announce: Control
 
@@ -75,7 +91,11 @@ func setup(stage: Stage, highway: Highway, judge: Judge, hud: CanvasLayer) -> vo
 	stage.add_child(_effects_root)
 	_build_disco()
 	_build_fog_wall()
-	_build_barrier()
+	_build_lasers()
+	_build_fireworks()
+	_build_confetti()
+	# A Yo-Yo's slow swing squashes the road ahead: notes are made ready further out, hidden until they show.
+	highway.spawn_margin = 1.0 / (1.0 - Highway.WARP_DEPTH)
 	_overlay_layer = CanvasLayer.new()
 	# Over the 3D world, under the HUD (layer 1): the Blackout dims the road, not your score.
 	_overlay_layer.layer = 0
@@ -108,19 +128,13 @@ func _exit_tree() -> void:
 		_env.fog_density = _fog_density
 
 
-## An attack arrived. False when your Shield took it instead (it is used up).
+## An attack arrived. Always true since the Shield went (2026-12-09); main still reads it.
 func receive(id: String) -> bool:
-	if BattleItems.is_attack(id) and shielded:
-		shielded = false
-		_left.erase("shield")
-		# The barrier flashes white as it takes the hit, then goes.
-		_barrier_flash = 0.45
-		return false
 	apply(id)
 	return true
 
 
-## Starts an item's effect on this road (an attack that got through, or a boost you used).
+## Starts an item's effect on this road.
 func apply(id: String) -> void:
 	var seconds: float = BattleItems.seconds(id)
 	match id:
@@ -136,14 +150,30 @@ func apply(id: String) -> void:
 			# A third of the tank (a quarter until 2026-12-02); still never below 10%.
 			if _judge and _judge.fuel > 0.1:
 				_judge.fuel = maxf(0.1, _judge.fuel - 0.34)
-		"nitro":
+		"yoyo":
+			_highway.start_warp(_highway.song_now(), seconds)
+		"hail", "mines":
+			# Only a racer's own road has a judge; a spectator's view shows the rest of the items.
 			if _judge:
-				_judge.boost = NITRO_BOOST
-		"shield":
-			shielded = true
-			_barrier_flash = 0.0
-			_barrier.visible = true
+				# From just past the far end of the road as it is now (a Yo-Yo can have it slow): they roll in
+				# like any note, starting now. Clear of the notes earlier items left on the road (ItemNotes).
+				var from_t: float = _highway.first_unseen(_highway.song_now()) + 0.1
+				var taken: Array[Chart.Note] = _judge.extras
+				var added: Array[Chart.Note] = ItemNotes.hail(_highway.chart(), from_t, from_t + seconds, _rng, taken) \
+					if id == "hail" else ItemNotes.mines(_highway.chart(), from_t, from_t + seconds, _rng, taken)
+				_judge.add_extras(added)
+				_highway.add_extras(added)
+		"lasers":
+			_lasers.visible = true
+		"fireworks":
+			_next_firework = 0.0
+		"confetti":
+			_confetti.emitting = true
 	if seconds > 0.0:
+		# The same item again while it runs only runs longer: it keeps how long it has run, so it does not
+		# ease in again from nothing (hills flat for a frame, Pinball notes snapping home: review 2026-12-09).
+		if not _left.has(id):
+			_ran[id] = 0.0
 		_left[id] = maxf(float(_left.get(id, 0.0)), seconds)
 
 
@@ -151,17 +181,13 @@ func is_running(id: String) -> bool:
 	return _left.has(id)
 
 
-## The line under the item slot for a boost you have running.
+## The line under the item slot for a boost you have running: none since the boosts went (2026-12-09).
 func status() -> Array:
-	if _left.has("nitro"):
-		return ["NITRO x%d  %d" % [int(NITRO_BOOST), ceili(float(_left["nitro"]))], Color(0.45, 0.8, 1.0)]
-	if shielded:
-		return ["SHIELD UP", Color(0.45, 1.0, 0.95)]
 	return ["", Ui.WARM]
 
 
-## Every lane's notes in a finger colour that isn't their own (5 is an orange no note has of its own;
-## sharps wear their fingers' colours since 2026-12-07).
+## Every lane's notes in a finger colour that isn't their own (5 is a pink no note has of its own:
+## Highway.COLOR_PAINT_ODD). A painted sharp is one colour, not its two keys' (Highway._place).
 func _scrambled() -> Dictionary:
 	var map: Dictionary = {}
 	for lane: int in KeyMap.COUNT + KeyMap.SHARPS.size():
@@ -179,8 +205,10 @@ func _process(delta: float) -> void:
 	_time += delta
 	for id: String in _left.keys():
 		_left[id] = float(_left[id]) - delta
+		_ran[id] = float(_ran.get(id, 0.0)) + delta
 		if float(_left[id]) <= 0.0:
 			_left.erase(id)
+			_ran.erase(id)
 			_end(id)
 	# Turbo and Fog ease in and out: the notes speed up and the fog rolls in, never jump.
 	var turbo: float = _strength("turbo")
@@ -197,6 +225,9 @@ func _process(delta: float) -> void:
 		# A little haze over the whole road too; not much, or the notes you can see would grey out.
 		_env.fog_density = lerpf(_fog_density, maxf(_fog_density, 0.02), fog)
 	_blackout.color.a = 0.9 * _strength("blackout")
+	_highway.hills = _strength("coaster", COASTER_EASE)
+	_highway.pinball = _strength("pinball", PINBALL_EASE)
+	_update_shows(delta)
 	if _disco.visible:
 		_disco_ball.rotation.y += delta * 1.1
 		for i: int in _disco_pools.size():
@@ -205,31 +236,17 @@ func _process(delta: float) -> void:
 			# Across the road and up and down it, in loops that never line up.
 			pool.position = Vector3(sin(phase) * 7.5, 0.06, -5.0 - 11.0 * (0.5 + 0.5 * sin(phase * 0.71 + i)))
 			pool.scale = Vector3.ONE * (1.0 + 0.25 * sin(_time * 3.0 + i))
-	if _barrier.visible:
-		var mat: StandardMaterial3D = _barrier.material_override
-		if _barrier_flash > 0.0:
-			_barrier_flash -= delta
-			var k: float = clampf(_barrier_flash / 0.45, 0.0, 1.0)
-			mat.albedo_color = Color(Color(1, 1, 1).lerp(Color(0.45, 1.0, 0.95), 1.0 - k), 0.85 * k)
-			mat.emission_energy_multiplier = 1.5 + 4.0 * k
-			_barrier.scale = Vector3(1.0, 1.0 + (1.0 - k) * 0.6, 1.0)
-			if _barrier_flash <= 0.0:
-				_barrier.visible = false
-				_barrier.scale = Vector3.ONE
-				mat.albedo_color = Color(0.45, 1.0, 0.95, 0.4)
-				mat.emission_energy_multiplier = 1.5
-		else:
-			mat.albedo_color.a = 0.35 + 0.15 * sin(_time * 5.0)
 	_age_feed(delta)
 
 
 ## 0 to 1: how strongly an easing effect is on, rising over EASE at its start and falling over its end.
-func _strength(id: String) -> float:
+func _strength(id: String, ease: float = EASE) -> float:
 	if not _left.has(id):
 		return 0.0
 	var left: float = float(_left[id])
-	var ran: float = BattleItems.seconds(id) - left
-	return clampf(minf(ran, left) / EASE, 0.0, 1.0)
+	var ran: float = float(_ran.get(id, 0.0))
+	var k: float = clampf(minf(ran, left) / ease, 0.0, 1.0)
+	return k * k * (3.0 - 2.0 * k)
 
 
 func _end(id: String) -> void:
@@ -238,13 +255,10 @@ func _end(id: String) -> void:
 			_highway.paint = {}
 		"disco":
 			_disco.visible = false
-		"nitro":
-			if _judge:
-				_judge.boost = 1.0
-		"shield":
-			shielded = false
-			if _barrier_flash <= 0.0:
-				_barrier.visible = false
+		"lasers":
+			_lasers.visible = false
+		"confetti":
+			_confetti.emitting = false
 
 
 # ---------------------------------------------------------------- the announcement
@@ -517,21 +531,134 @@ void fragment() {
 	_fog_wall = _fog_layers[0]
 
 
-## Your Shield: a glowing bar across the keys, pulsing while it holds.
-func _build_barrier() -> void:
-	_barrier = MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(Highway.half_width() * 2.0 + 1.2, 1.4, 0.12)
-	_barrier.mesh = box
+# ---------------------------------------------------------------- the shows
+
+## Laser Show: six beams fanned from high over the far end of the road, sweeping across it and down toward
+## the keys in slow loops that never line up, each its own colour. Thin, so the notes show between them.
+func _build_lasers() -> void:
+	_lasers = Node3D.new()
+	_lasers.visible = false
+	_effects_root.add_child(_lasers)
+	var colours: Array[Color] = [Color(1.0, 0.2, 0.75), Color(0.2, 0.95, 1.0), Color(0.4, 1.0, 0.3),
+		Color(1.0, 0.85, 0.2), Color(0.65, 0.35, 1.0), Color(1.0, 0.35, 0.2)]
+	var beam_mesh := BoxMesh.new()
+	beam_mesh.size = Vector3(0.12, 0.12, 1.0)
+	for i: int in colours.size():
+		var pivot := Node3D.new()
+		pivot.position = Vector3(lerpf(-9.0, 9.0, float(i) / float(colours.size() - 1)), 9.5 + 1.5 * float(i % 2), -52.0)
+		_lasers.add_child(pivot)
+		var beam := MeshInstance3D.new()
+		beam.mesh = beam_mesh
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(colours[i], 0.9)
+		mat.emission_enabled = true
+		mat.emission = colours[i]
+		mat.emission_energy_multiplier = 4.0
+		beam.material_override = mat
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Pointing from the far end toward the keys, 62 units long.
+		beam.scale = Vector3(1.0, 1.0, 62.0)
+		beam.position = Vector3(0.0, 0.0, 31.0)
+		pivot.add_child(beam)
+		_laser_beams.append(pivot)
+
+
+## Fireworks: bursts of coloured sparks high over the road ahead, one every half second or so.
+func _build_fireworks() -> void:
+	var spark := SphereMesh.new()
+	spark.radius = 0.16
+	spark.height = 0.32
+	spark.radial_segments = 6
+	spark.rings = 3
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.45, 1.0, 0.95, 0.4)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.emission_enabled = true
-	mat.emission = Color(0.45, 1.0, 0.95)
-	mat.emission_energy_multiplier = 1.5
-	_barrier.material_override = mat
-	_barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_barrier.position = Vector3(0.0, 0.7, -0.6)
-	_barrier.visible = false
-	_effects_root.add_child(_barrier)
+	mat.vertex_color_use_as_albedo = true
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	spark.material = mat
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 1))
+	fade.set_color(1, Color(1, 1, 1, 0))
+	for i: int in 6:
+		var burst := CPUParticles3D.new()
+		burst.mesh = spark
+		burst.emitting = false
+		burst.one_shot = true
+		burst.amount = 90
+		burst.lifetime = 1.3
+		burst.explosiveness = 0.95
+		burst.direction = Vector3.UP
+		burst.spread = 180.0
+		burst.initial_velocity_min = 8.0
+		burst.initial_velocity_max = 12.0
+		burst.damping_min = 3.0
+		burst.damping_max = 4.0
+		burst.gravity = Vector3(0, -3.0, 0)
+		burst.color_ramp = fade
+		burst.scale_amount_min = 0.8
+		burst.scale_amount_max = 1.4
+		_effects_root.add_child(burst)
+		_fireworks.append(burst)
+
+
+## Confetti: paper squares drifting down between the camera and the road, tumbling as they fall.
+func _build_confetti() -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.2, 0.13)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	quad.material = mat
+	var colours := Gradient.new()
+	colours.offsets = PackedFloat32Array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+	colours.colors = PackedColorArray([Color(1.0, 0.3, 0.45), Color(1.0, 0.8, 0.2), Color(0.35, 1.0, 0.5),
+		Color(0.3, 0.75, 1.0), Color(0.8, 0.4, 1.0), Color(1.0, 0.55, 0.2)])
+	_confetti = CPUParticles3D.new()
+	_confetti.mesh = quad
+	_confetti.emitting = false
+	_confetti.amount = 260
+	_confetti.lifetime = 3.2
+	_confetti.preprocess = 0.0
+	_confetti.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_confetti.emission_box_extents = Vector3(11.0, 0.5, 9.0)
+	_confetti.position = Vector3(0.0, 10.5, -4.0)
+	_confetti.direction = Vector3(0, -1, 0)
+	_confetti.spread = 25.0
+	_confetti.initial_velocity_min = 1.0
+	_confetti.initial_velocity_max = 2.5
+	_confetti.gravity = Vector3(0.6, -2.2, 0.0)
+	_confetti.damping_min = 0.6
+	_confetti.damping_max = 1.2
+	_confetti.angular_velocity_min = -360.0
+	_confetti.angular_velocity_max = 360.0
+	_confetti.angle_min = 0.0
+	_confetti.angle_max = 360.0
+	_confetti.scale_amount_min = 0.8
+	_confetti.scale_amount_max = 1.5
+	_confetti.color_initial_ramp = colours
+	_effects_root.add_child(_confetti)
+
+
+func _update_shows(delta: float) -> void:
+	if _lasers.visible:
+		var strength: float = _strength("lasers")
+		for i: int in _laser_beams.size():
+			var pivot: Node3D = _laser_beams[i]
+			var phase: float = _time * (0.9 + 0.17 * float(i)) + float(i) * 1.3
+			# Tipped down from the far end, so each beam comes across the road toward the keys as it sweeps.
+			pivot.rotation = Vector3(deg_to_rad(8.0 + 5.0 * (0.5 + 0.5 * sin(phase * 0.6))), sin(phase) * deg_to_rad(26.0), 0.0)
+			pivot.scale = Vector3.ONE * maxf(strength, 0.01)
+	if _left.has("fireworks"):
+		_next_firework -= delta
+		if _next_firework <= 0.0:
+			_next_firework = _rng.randf_range(0.3, 0.6)
+			var burst: CPUParticles3D = _fireworks[_rng.randi() % _fireworks.size()]
+			# Over the far half of the road, between the horizon and the rivals' panels at the top.
+			burst.position = Vector3(_rng.randf_range(-15.0, 15.0), _rng.randf_range(7.0, 12.0), _rng.randf_range(-56.0, -30.0))
+			burst.color = Color.from_hsv(_rng.randf(), 0.75, 1.0)
+			burst.restart()
+			burst.emitting = true

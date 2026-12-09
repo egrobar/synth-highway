@@ -30,6 +30,8 @@ func _init() -> void:
 	test_three_note_power_chord()
 	test_power_chord_with_a_hold()
 	test_chart_levels_and_power_flags()
+	test_battle_item_notes()
+	test_item_notes_keep_clear()
 	print("%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -333,3 +335,86 @@ func _write_json(path: String, data: Dictionary) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	file.store_string(JSON.stringify(data))
 	file.close()
+
+
+## Battle items' notes (Judge.extras): a Hailstorm note hit keeps the combo and scores nothing, one let by
+## costs the combo and some gas; a mine pressed costs the combo and more gas; none of it touches the chart's
+## own counts or accuracy, and a chart note always takes the press first.
+func test_battle_item_notes() -> void:
+	var j := judge_for([[1.0, 0.0, 2]])
+	var extras: Array[Chart.Note] = []
+	for row: Array in [[1.5, 4, "hail"], [2.0, 6, "mine"], [2.5, 3, "hail"], [1.0, 2, "mine"]]:
+		var n := Chart.Note.new(row[0], 0.0, 60, row[1])
+		n.extra = row[2]
+		extras.append(n)
+	j.add_extras(extras)
+	j.press(2, "s", 1.0)
+	check(j.hits == 1 and j.combo == 1 and j.mines_struck == 0, "a chart note takes the press before a mine on its key")
+	var points: int = j.score()
+	j.press(4, "g", 1.52)
+	check(j.hail_hits == 1 and j.combo == 1 and j.max_combo == 1 and j.score() == points and j.wrong_presses == 0,
+		"a Hailstorm note hit keeps the combo as it was and scores nothing")
+	var fuel: float = j.fuel
+	j.press(6, "j", 2.05)
+	check(j.mines_struck == 1 and j.combo == 0, "a mine pressed costs the combo")
+	near(j.fuel, fuel + Judge.FUEL_ON_MINE, "a mine pressed costs its gas")
+	j.press(3, "f", 2.2)
+	check(j.wrong_presses == 1 and j.hail_hits == 1, "a press too early for a Hailstorm note is a wrong key")
+	fuel = j.fuel
+	j.combo = 5
+	j.advance(2.5 + Judge.GOOD_WINDOW + 0.01)
+	check(j.hail_misses == 1 and j.combo == 0 and j.misses == 0, "a Hailstorm note let by costs the combo, not a chart miss")
+	near(j.fuel, fuel + Judge.FUEL_ON_HAIL_MISS, "a Hailstorm note let by costs its gas")
+	j.advance(3.0)
+	check(extras[3].state == Chart.NoteState.MISSED and j.mines_struck == 1, "a mine let by is simply passed")
+	near(j.accuracy(), 1.0, "the items' notes leave accuracy to the chart")
+
+
+## ItemNotes keeps its notes clear of the chart's: no Hailstorm note near a chart note, no mine near a note
+## on its own key or under a hold there, all on home keys, all inside the item's time.
+func test_item_notes_keep_clear() -> void:
+	var triples: Array = []
+	for i: int in 40:
+		triples.append([1.0 + i * 0.5, 1.6 if i % 7 == 0 else 0.0, (i * 3) % 10])
+	var chart := Chart.from_triples(triples)
+	chart.bpm = 120.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var hail: Array[Chart.Note] = ItemNotes.hail(chart, 4.0, 14.0, rng)
+	var mines: Array[Chart.Note] = ItemNotes.mines(chart, 4.0, 14.0, rng)
+	check(hail.size() >= 6 and mines.size() >= 3, "a Hailstorm and a Minefield both put notes down (%d, %d)" % [hail.size(), mines.size()])
+	var clear := true
+	for h: Chart.Note in hail:
+		clear = clear and h.t >= 4.0 and h.t <= 14.0 and h.lane >= 0 and h.lane < KeyMap.COUNT and h.extra == "hail"
+		for n: Chart.Note in chart.notes:
+			clear = clear and absf(n.t - h.t) >= ItemNotes.HAIL_CLEAR - 0.001
+	check(clear, "Hailstorm notes keep clear of the chart's notes")
+	clear = true
+	for m: Chart.Note in mines:
+		clear = clear and m.t >= 4.0 and m.t <= 14.0 and m.lane >= 0 and m.lane < KeyMap.COUNT and m.extra == "mine"
+		for n: Chart.Note in chart.notes:
+			if n.lane == m.lane:
+				clear = clear and absf(n.t - m.t) >= ItemNotes.MINE_CLEAR_OWN - 0.001
+				clear = clear and not (n.is_hold and m.t >= n.t - 0.25 and m.t <= n.end_time() + 0.25)
+	check(clear, "mines keep clear of notes and holds on their own keys")
+	# A second Hailstorm and a Minefield over the first: nothing on one key within SAME_KEY_CLEAR,
+	# chart notes and every item's notes together; no hail on a held key.
+	var taken: Array[Chart.Note] = []
+	taken.append_array(hail)
+	taken.append_array(mines)
+	# Half over the first: where the first Hailstorm already has the beats, the second adds none.
+	var more: Array[Chart.Note] = ItemNotes.hail(chart, 9.0, 19.0, rng, taken)
+	taken.append_array(more)
+	var more_mines: Array[Chart.Note] = ItemNotes.mines(chart, 4.0, 19.0, rng, taken)
+	taken.append_array(more_mines)
+	clear = true
+	var everything: Array[Chart.Note] = taken.duplicate()
+	everything.append_array(chart.notes)
+	for a: Chart.Note in taken:
+		for b: Chart.Note in everything:
+			if a != b and a.lane == b.lane and absf(a.t - b.t) < ItemNotes.SAME_KEY_CLEAR - 0.001:
+				clear = false
+		for n: Chart.Note in chart.notes:
+			if a.extra == "hail" and n.is_hold and n.lane == a.lane and a.t >= n.t - 0.15 and a.t <= n.end_time() + 0.15:
+				clear = false
+	check(clear and more.size() > 0, "items on the road at once never share a key too closely (%d more hail)" % more.size())

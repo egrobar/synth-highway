@@ -52,6 +52,7 @@ extends Node
 ##   --battle-auto[=PLAYERS] [--battle-song=<id>] [--battle-bot=perfect|tapper|sloppy]
 ##                          suggest a song by itself, and as host draw once PLAYERS (2) are in;
 ##                          a bot plays the race. A WASD multiplayer test run does this on its own.
+##   --battle-items=<id,id,...>   every item box lands on these in turn instead of a roll (tests)
 
 enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO, SPECTATE }
 
@@ -85,6 +86,8 @@ var _session: PlaySession
 var _ui: CanvasLayer
 ## The overall volume as − / + set it, for a moment in the top-right corner.
 var _volume_hud: VolumeHud
+## --battle-items: which of the listed items the next box lands on.
+var _item_test_turn: int = 0
 var _options: Dictionary = {}
 var _shot_index: int = 0
 
@@ -2035,6 +2038,15 @@ func _earn_item() -> void:
 	for i: int in rows.size():
 		if bool(rows[i]["me"]):
 			place = i
+	if _options.has("battle-items"):
+		var ids: PackedStringArray = []
+		for id: String in str(_options["battle-items"]).split(",", false):
+			if BattleItems.ITEMS.has(id):
+				ids.append(id)
+		if not ids.is_empty():
+			_item_test_turn += 1
+			_item_slot.earn(ids[(_item_test_turn - 1) % ids.size()])
+			return
 	_item_slot.earn(BattleItems.roll(place, rows.size(), _item_rng))
 
 

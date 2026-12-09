@@ -21,7 +21,9 @@ player hears:
             salient notes, each thinned until tools/song/difficulty.py (the game's model) puts
             it in its band: Easy 1-3.5, Normal 3.5-6.5, Hard 6.5 and up. Then
             tools/song/split_expert.py makes Expert (that line with every sharp) and moves the
-            sharps onto home keys on Normal and Hard (a few stay on Hard)
+            sharps onto home keys on Normal and Hard (a few stay on Hard), and
+            tools/song/pace_hard.py thins busy openings and paces Hard and Expert with fills
+            and hold taps on the drum and bass hits (2026-12-09)
   audio     lead.ogg is whichever stem leads each bar (so a hit plays what you just played),
             backing.ogg is everything else; both Ogg Vorbis as before
 
@@ -539,7 +541,8 @@ def chart_song(song_id: str, keep_audio: bool = False, source: str = "suno") -> 
     levels = {k: round(level_of(v), 2) for k, v in (("easy", easy), ("normal", normal), ("hard", hard))}
     log("notes", {"easy": len(easy), "normal": len(normal), "hard": len(hard)}, "levels", levels)
     lead_names = sorted(set(name for _, _, name in leads if name))
-    meta = {k: v for k, v in old.items() if k not in ("difficulties", "notes", "lanes")}
+    # "paced" goes too: it describes the old notes (pace_hard.py), and this chart is paced afresh below.
+    meta = {k: v for k, v in old.items() if k not in ("difficulties", "notes", "lanes", "paced")}
     meta.update({"bpm": round(bpm, 2), "beat_offset": round(float(downbeats[0]) if len(downbeats) else 0.0, 4),
                  "duration": round(duration, 3), "lead_source": ("stems: " if source == "suno" else "demucs: ") + ", ".join(lead_names),
                  "stem_source": source, "chart_version": 2, "big_hits": len(hits)})
@@ -549,6 +552,10 @@ def chart_song(song_id: str, keep_audio: bool = False, source: str = "suno") -> 
     # Expert takes the sharps; Normal and Hard play them on home keys (tools/song/split_expert.py).
     import split_expert
     chart = split_expert.add_expert(chart)
+    # Then a gentler opening on Normal, Hard and Expert, and fills and hold taps that pace Hard and
+    # Expert, from these stems' drums and bass (tools/song/pace_hard.py, playtest 2026-12-09).
+    import pace_hard
+    chart = pace_hard.pace(chart)
     chart_path.write_text(json.dumps(chart, indent=1))
     if not keep_audio:
         write_audio(song_id, files, leads)

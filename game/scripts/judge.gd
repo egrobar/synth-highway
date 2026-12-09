@@ -28,12 +28,21 @@ const FUEL_ON_HOLD_DROP := -0.03
 ## Easy is where a new player learns the layout: mistakes there cost about half the fuel,
 ## so a rough first minute does not end the song (14 straight misses did, on Normal's numbers).
 const EASY_FUEL_COST := 0.55
+## Battle items' notes (extras): a Hailstorm note missed costs this and the combo (a hit keeps the combo
+## safe but adds nothing to it or the score: it is an attack, not a gift); a mine struck costs this and the combo.
+const FUEL_ON_HAIL_MISS := -0.04
+const FUEL_ON_MINE := -0.06
 
 signal note_hit(note: Chart.Note, verdict: String, offset: float)
 signal note_missed(note: Chart.Note)
 signal wrong_key(lane: int)
 signal hold_ended(note: Chart.Note, completed: bool)
 signal ran_out_of_fuel
+## A battle item's note (extras): a Hailstorm note hit or missed, a mine struck.
+signal extra_hit(note: Chart.Note)
+signal extra_missed(note: Chart.Note)
+signal mine_struck(note: Chart.Note)
+signal extras_added(added: Array)
 
 var notes: Array[Chart.Note]
 var combo: int = 0
@@ -48,9 +57,14 @@ var holds_dropped: int = 0
 var fuel: float = 1.0
 ## Practice runs: the tank never drains, so the song always plays to the end.
 var no_fail: bool = false
-## A battle's Nitro (ItemEffects): points count this many times over while it runs.
-var boost: float = 1.0
 var _fuel_cost: float = 1.0
+## Notes battle items put on the road (Chart.Note.extra "hail" or "mine"), in time order: judged beside
+## the chart's notes but never part of them, so accuracy, totals and the rivals' replays stay the chart's.
+var extras: Array[Chart.Note] = []
+var hail_hits: int = 0
+var hail_misses: int = 0
+var mines_struck: int = 0
+var _first_extra: int = 0
 
 var _points: float = 0.0
 var _first_open: int = 0
@@ -70,7 +84,7 @@ func score() -> int:
 
 
 func multiplier() -> float:
-	return (1.0 + float(mini(combo, COMBO_FOR_MAX_MULTIPLIER)) / 25.0) * boost
+	return 1.0 + float(mini(combo, COMBO_FOR_MAX_MULTIPLIER)) / 25.0
 
 
 func is_holding() -> bool:
@@ -93,6 +107,8 @@ func press(lane: int, source: Variant, t: float) -> void:
 		if absf(offset) <= GOOD_WINDOW and absf(offset) < absf(best_offset):
 			best = n
 			best_offset = offset
+	if best == null and _press_extra(lane, t):
+		return
 	if best == null:
 		wrong_presses += 1
 		combo = 0
@@ -121,6 +137,7 @@ func advance(t: float) -> void:
 			_finish_hold(source, n, true)
 		else:
 			_accrue(n, t)
+	_advance_extras(t)
 	# _first_open only ever moves forward, so a frame's cost stays flat for the whole song.
 	while _first_open < notes.size():
 		var n: Chart.Note = notes[_first_open]
@@ -210,6 +227,65 @@ func _finish_hold(source: Variant, n: Chart.Note, completed: bool) -> void:
 		holds_dropped += 1
 		_add_fuel(FUEL_ON_HOLD_DROP)
 	hold_ended.emit(n, completed)
+
+
+## Battle items' notes join the road (ItemNotes): each must lie past the hit window, so nothing
+## already judged moves.
+func add_extras(added: Array[Chart.Note]) -> void:
+	if added.is_empty():
+		return
+	extras.append_array(added)
+	extras.sort_custom(func(a: Chart.Note, b: Chart.Note) -> bool: return a.t < b.t)
+	_first_extra = 0
+	extras_added.emit(added)
+
+
+## A press no chart note took: a Hailstorm note on that key takes it (the combo is kept, no points), or a
+## mine there goes off. False when neither is in reach (a wrong key, as before).
+func _press_extra(lane: int, t: float) -> bool:
+	var best: Chart.Note = null
+	for i: int in range(_first_extra, extras.size()):
+		var n: Chart.Note = extras[i]
+		if n.t > t + GOOD_WINDOW:
+			break
+		if n.lane != lane or n.state != Chart.NoteState.PENDING or absf(t - n.t) > GOOD_WINDOW:
+			continue
+		if best == null or absf(t - n.t) < absf(t - best.t):
+			best = n
+	if best == null:
+		return false
+	best.state = Chart.NoteState.HIT
+	if best.extra == "mine":
+		best.verdict = "boom"
+		mines_struck += 1
+		combo = 0
+		_add_fuel(FUEL_ON_MINE)
+		mine_struck.emit(best)
+	else:
+		# The combo is safe, and that is all: counted, a hit would raise the multiplier and max combo and
+		# could land on (or step past) the combo that earns an item box (review 2026-12-09).
+		best.verdict = "perfect" if absf(t - best.t) <= PERFECT_WINDOW else "good"
+		hail_hits += 1
+		extra_hit.emit(best)
+	return true
+
+
+## Extras whose window has closed: a Hailstorm note let by is a miss; a mine let by is simply passed.
+func _advance_extras(t: float) -> void:
+	while _first_extra < extras.size():
+		var n: Chart.Note = extras[_first_extra]
+		if n.state != Chart.NoteState.PENDING:
+			_first_extra += 1
+		elif n.t + GOOD_WINDOW < t:
+			n.state = Chart.NoteState.MISSED
+			if n.extra == "hail":
+				hail_misses += 1
+				combo = 0
+				_add_fuel(FUEL_ON_HAIL_MISS)
+				extra_missed.emit(n)
+			_first_extra += 1
+		else:
+			break
 
 
 func _add_fuel(amount: float) -> void:

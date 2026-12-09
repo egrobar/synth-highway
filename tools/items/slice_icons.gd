@@ -3,6 +3,9 @@ extends SceneTree
 ## a 4 x 3 grid of tiles on black) into one 256 px icon per item, game/assets/textures/items/<id>.png.
 ## Each tile is found by its glowing edge inside its grid cell, so an uneven grid still cuts cleanly.
 ## Run: tools/godot.sh --headless -s ../tools/items/slice_icons.gd   (from the repo root)
+## The second wave (coaster, pinball, yoyo, hail, mines, lasers, fireworks, confetti; 2026-12-09) was made
+## straight into game/assets/textures/items at 256 px by WASD Engine's image_generate, with this sheet as
+## the style reference: nothing to cut. Shield and Nitro left the game that day; their icons stay unused.
 
 const ORDER := ["paint", "quake", "disco", "fog", "turbo", "blackout", "wobble", "leak", "nitro", "shield", "mystery", "empty"]
 const COLUMNS := 4

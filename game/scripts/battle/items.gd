@@ -5,8 +5,9 @@ extends RefCounted
 ##
 ## A racer earns an item box every COMBO_STEP in a streak (50, 100, 150...) and for each power chord
 ## struck whole (Hard). One item is held at a time: the box spins for ROLL_SECONDS (ItemSlot) and lands
-## on one of ITEMS. An attack goes to a rival with 1, 2 or 3 (their panel, left to right: RivalBar); a
-## boost is used on yourself with any of the three. Effects play on the receiving racer's own road
+## on one of ITEMS. Space uses it (2026-12-08, Evan: "make items just go on space. and random target";
+## 1, 2 and 3 used to pick the rival): an attack goes to a rival still driving, picked at random
+## (RivalBar.random_target), a boost on yourself. Effects play on the receiving racer's own road
 ## (ItemEffects); a Shield blocks the next attack.
 ##
 ## Catch-up (Evan's choice): the further behind you are, the stronger the box. Items come in three

@@ -14,7 +14,10 @@ extends Node
 ##      player judges their own run and sends SEND_HZ times a second what the others show (score,
 ##      combo, gas, the keys they hit: rival_bar.gd). Running out of gas freezes your score.
 ##   4. RESULTS: the standings, once every racer has finished, run out of gas, or left. Every peer
-##      gets every finish and sorts the same standings itself.
+##      gets every finish and sorts the same standings itself. The host can end the song early for
+##      everyone (end_race; 2026-12-08, Evan: "needs an exit song for host"): each run stops where it
+##      is and the standings come up, and the lobby stays open for the next race. The host leaving
+##      closes the lobby for everyone; anyone else leaving only takes them out of it.
 ## Battle runs never touch the save (no bests, no clears), like practice runs.
 ## Practice battles (Evan, 2026-12-02: "you cant pick practice mode so you cant just play without someone
 ## dying. should have parity with main mode"): the host sets practice_speed in the lobby, as P sets it on
@@ -32,6 +35,8 @@ signal changed
 signal race_starting(song_id: String, level: String, suggestions: Array, zero_usec: int)
 signal standings_changed
 signal closed(reason: String)
+## The host ended the song early (end_race): this player's run stops where it is (main.gd).
+signal race_cut
 
 enum Phase { NONE, LOBBY, RACING, RESULTS }
 
@@ -48,6 +53,10 @@ const STATE_DRIVING := 0
 const STATE_OUT := 1
 const STATE_DONE := 2
 const STATE_LEFT := 3
+## After the host ends the song, a racer whose numbers haven't come in by then is filed by the host from
+## its last live ones and sent to everyone (_file_cut), so the standings always arrive, the same on
+## every screen. A racer's own numbers still win if they come in later.
+const CUT_GRACE := 4.0
 
 var phase: Phase = Phase.NONE
 ## "", "wasd" or "lan" (see the top).
@@ -651,7 +660,51 @@ func _blocked(from: int, to: int, item: String) -> void:
 	item_blocked.emit(from, to, item)
 
 
-## This player's run ended (finished or out of gas): every peer files the numbers.
+## Host: end the song for everyone now. Each racer's game stops its run and files its numbers as usual.
+func end_race() -> void:
+	if not is_host() or phase != Phase.RACING or bool(race.get("cut", false)):
+		return
+	if _online():
+		_end_race.rpc()
+	else:
+		_end_race()
+
+
+@rpc("authority", "call_local", "reliable")
+func _end_race() -> void:
+	if phase != Phase.RACING or bool(race.get("cut", false)):
+		return
+	race["cut"] = true
+	race_cut.emit()
+	if not is_host():
+		return
+	var zero: int = int(race.get("zero", 0))
+	get_tree().create_timer(CUT_GRACE).timeout.connect(func() -> void:
+		if phase != Phase.RACING or int(race.get("zero", -1)) != zero:
+			return
+		for id: int in race.get("racers", []):
+			if not results.has(id):
+				var entry: Dictionary = live.get(id, {})
+				var numbers := {"name": _name_of(id), "score": int(entry.get("score", 0)), "accuracy": 0.0,
+					"grade": "", "failed": false, "ended": true, "max_combo": int(entry.get("combo", 0)),
+					"perfects": 0, "goods": 0, "misses": int(entry.get("misses", 0)),
+					"progress": float(entry.get("progress", 0.0))}
+				if _online():
+					_file_cut.rpc(id, numbers)
+				else:
+					_file_result(id, numbers))
+
+
+## The host's stand-in numbers for a racer who never sent theirs after the song was ended. Never over a
+## racer's own: if theirs got here first, they stand (and theirs coming later replace these).
+@rpc("authority", "call_local", "reliable")
+func _file_cut(id: int, numbers: Dictionary) -> void:
+	if results.has(id):
+		return
+	_file_result(id, numbers)
+
+
+## This player's run ended (finished, out of gas, or the host ended the song): every peer files the numbers.
 func finish(result: Dictionary) -> void:
 	if phase != Phase.RACING:
 		return
@@ -660,7 +713,7 @@ func finish(result: Dictionary) -> void:
 		"grade": str(result.get("grade", "")), "failed": bool(result.get("failed", false)),
 		"max_combo": int(result.get("max_combo", 0)), "perfects": int(result.get("perfects", 0)),
 		"goods": int(result.get("goods", 0)), "misses": int(result.get("misses", 0)),
-		"progress": float(result.get("progress", 1.0))}
+		"progress": float(result.get("progress", 1.0)), "ended": bool(result.get("ended", false))}
 	if _online():
 		_finished.rpc(numbers)
 	else:

@@ -31,7 +31,7 @@ extends Node
 ## is an ordinary run with the battle options (no pause, a lead-in that ends on the race's start)
 ## and the rivals along the top (RivalBar). Battle runs are never saved.
 ## Items (scripts/battle/items.gd): a box every 50 in a streak and for each power chord struck whole,
-## rolled stronger the further behind you are; 1, 2 or 3 sends an attack to that rival's panel or uses
+## rolled stronger the further behind you are; Space sends an attack to a rival picked at random or uses
 ## a boost (ItemSlot, ItemEffects, Battle.send_item). In automatic test races the bot fires its items.
 ## Out of gas while others still drive, you watch one of them full screen and hear their run
 ## (BattleSpectate, Screen.SPECTATE) until nobody is left driving, then the standings.
@@ -43,9 +43,9 @@ extends Node
 ##       and the printed RESULT's "difficulty" says which level actually played.
 ##   --muted                silence output (timing still runs on the real device)
 ##   --shots=DIR [--shot-at=SECONDS]   screenshots during a real-time bot run
-##   --screen=title|route|map --shot=PATH [--region=<id>] [--song=<id>]   capture a screen and quit
+##   --screen=title|route|map|battle-join --shot=PATH [--region=<id>] [--song=<id>]   capture a screen and quit
 ##   --import-file=PATH [--import-title=...] [--region=<id>]   run an import without the file picker
-##   --unlock-all           open every region
+##   --unlock-all           open every region (as the Settings switch "Unlock every region" does)
 ##   --save=NAME            keep progress in user://NAME instead of the player's save.json (tests)
 ##   --battle-host | --battle-join=ADDRESS  [--battle-port=N] [--battle-name=NAME]
 ##                          open the battle lobby on the LAN (desktop; two windows on one computer)
@@ -59,8 +59,10 @@ const WebWindows = preload("res://scripts/web_windows.gd")
 
 ## P on the route steps through these: off, then practice at each speed.
 const PRACTICE_SPEEDS: Array[float] = [0.0, 1.0, 0.85, 0.7]
-const SETTING_ROWS: Array[String] = ["music", "effects", "note_speed", "letters", "motion", "graphics", "fullscreen", "timing"]
-const SETTING_NAMES := {"music": "Music volume", "effects": "Sound effects volume", "note_speed": "Note speed",
+const SETTING_ROWS: Array[String] = ["volume", "music", "effects", "note_speed", "letters", "motion", "graphics",
+	"fullscreen", "unlock_all", "timing"]
+const SETTING_NAMES := {"volume": "Volume   (− and + keys, any time)", "unlock_all": "Unlock every region (single player)",
+	"music": "Music volume", "effects": "Sound effects volume", "note_speed": "Note speed",
 	"letters": "Letters on notes", "motion": "Beat flashes and camera movement",
 	"graphics": "High-detail graphics", "fullscreen": "Fullscreen",
 	"timing": "Timing check"}
@@ -81,6 +83,8 @@ var _sfx: Dictionary = {}
 var _save: SaveData
 var _session: PlaySession
 var _ui: CanvasLayer
+## The overall volume as − / + set it, for a moment in the top-right corner.
+var _volume_hud: VolumeHud
 var _options: Dictionary = {}
 var _shot_index: int = 0
 
@@ -187,12 +191,15 @@ func _ready() -> void:
 	_build_audio()
 	_ui = CanvasLayer.new()
 	add_child(_ui)
+	_volume_hud = VolumeHud.new()
+	add_child(_volume_hud)
 	_importer = SongImporter.new()
 	add_child(_importer)
 	_importer.progressed.connect(_on_import_progress)
 	_importer.finished.connect(_on_import_finished)
 	_importer.failed.connect(_on_import_failed)
 	if _options.has("muted"):
+		Settings.force_mute = true
 		AudioServer.set_bus_mute(0, true)
 	if _options.has("region"):
 		_region_index = maxi(0, _region_ids().find(str(_options["region"])))
@@ -215,6 +222,7 @@ func _ready() -> void:
 	Battle.race_starting.connect(_on_race_starting)
 	Battle.standings_changed.connect(_on_battle_standings)
 	Battle.closed.connect(_on_battle_closed)
+	Battle.race_cut.connect(_on_race_cut)
 	Battle.item_sent.connect(_on_item_sent)
 	Battle.item_blocked.connect(_on_item_blocked)
 	_item_rng.randomize()
@@ -240,6 +248,12 @@ func _ready() -> void:
 			_show_route()
 		"map":
 			_show_map(_show_title)
+		"battle-join":
+			# The join box as a signed-in player sees it, without signing in: for checking paste in a
+			# browser served from this machine (a local page can't reach WASD's sign-in).
+			_open_battle(_show_title)
+			_battle_input = "code"
+			_present_battle()
 		_:
 			_show_title()
 
@@ -337,12 +351,33 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# − and + set the overall volume on every screen, in a run or a battle too (a race has no pause
+	# to reach Settings from). Not while typing in a box (a battle code, an import's name).
+	if event is InputEventKey and event.pressed and _volume_key((event as InputEventKey).physical_keycode):
+		get_viewport().set_input_as_handled()
+		return
 	# The import form has a text box, so Escape is caught before the box can swallow it.
 	if _screen == Screen.IMPORT and event is InputEventKey and event.pressed and not event.echo \
 			and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
 		_importer.cancel()
 		_show_route()
+
+
+## − / +: the overall volume a step down or up, saved, shown for a moment (VolumeHud).
+func _volume_key(code: Key) -> bool:
+	var step: int = Settings.volume_step(code)
+	var focus: Control = get_viewport().gui_get_focus_owner()
+	if step == 0 or focus is LineEdit or focus is TextEdit:
+		return false
+	var level: float = clampf(snappedf(float(Settings.value(_save.settings, "volume")) + 0.1 * step, 0.1), 0.0, 1.0)
+	_save.settings["volume"] = level
+	Settings.apply_volume(_save.settings)
+	_save.write()
+	_volume_hud.show_level(level)
+	if _screen == Screen.SETTINGS:
+		_show_settings()
+	return true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -451,10 +486,17 @@ func _end_session() -> void:
 		_session = null
 
 
+## Every region and song open for single player: --unlock-all, or the Settings switch (2026-12-08,
+## Evan: "add a setting to unlock all. in single player"). Progress is still kept underneath, so
+## turning it off again goes back to the loop as the player left it.
+func _unlock_all() -> bool:
+	return _options.has("unlock-all") or bool(Settings.value(_save.settings, "unlock_all"))
+
+
 func _region_unlocked(index: int) -> bool:
 	# Picking a battle's song: every built-in song is fair game (a battle never saves progress),
 	# so a friend new to the game can race any song.
-	if _options.has("unlock-all") or _battle_pick:
+	if _unlock_all() or _battle_pick:
 		return true
 	return _open_regions()[index]
 
@@ -494,7 +536,7 @@ func _start_index() -> int:
 ## on any one clear. It keeps every region it had open, with its start at the first region. Only
 ## in memory: it is written with the save's next change, so merely opening the game writes nothing.
 func _adopt_old_progress() -> void:
-	if not _save.route_start.is_empty() or _save.best.is_empty() or _regions.is_empty():
+	if not _save.from_before_loop or not _save.route_start.is_empty() or _save.best.is_empty() or _regions.is_empty():
 		return
 	_save.route_start = str(_regions[0]["id"])
 	_save.route_kept.clear()
@@ -578,7 +620,7 @@ func _title_model() -> Dictionary:
 	for count: int in _region_clears():
 		cleared += count
 	var drive_status: String = "First drive: pick where you start on the loop."
-	if _start_index() >= 0 or _options.has("unlock-all"):
+	if _start_index() >= 0 or _unlock_all():
 		drive_status = "Back to %s  ·  %d songs cleared" % [str(_regions[_region_index]["name"]), cleared]
 	var battle_status: String = "Needs the browser version, or the same network."
 	if Battle.phase != Battle.Phase.NONE:
@@ -612,7 +654,7 @@ func _on_title_action(action: String) -> void:
 ## Drive on the title: the song select, or for a player who has not picked a start yet, How to
 ## play (when `teach`) and then the loop map.
 func _drive_from_title(teach: bool) -> void:
-	if _start_index() < 0 and not _options.has("unlock-all"):
+	if _start_index() < 0 and not _unlock_all():
 		if teach:
 			_show_how_to_play()
 		else:
@@ -780,7 +822,7 @@ func _map_model() -> Dictionary:
 		stops.append({"id": region["id"], "name": region["name"], "genres": region.get("genres", ""),
 			"blurb": region.get("blurb", ""), "cleared": clears[i], "total": SongLibrary.in_region(region["id"]).size(),
 			# Before a start is picked every stop is drawn open: any of them can be the start.
-			"open": start < 0 or open[i] or _options.has("unlock-all"),
+			"open": start < 0 or open[i] or _unlock_all(),
 			"needs": RouteLoop.clears_needed(i, count, start, clears, kept),
 			"prev_name": _regions[(i - 1 + count) % count]["name"], "start": i == start})
 	return {"regions": stops, "focus": _region_index, "picking": _can_pick_start(), "chosen": start >= 0}
@@ -788,7 +830,7 @@ func _map_model() -> Dictionary:
 
 ## A start can be picked, or moved, until the player clears a song.
 func _can_pick_start() -> bool:
-	if _options.has("unlock-all"):
+	if _unlock_all():
 		return false
 	return _start_index() < 0 or not _region_clears().any(func(c: int) -> bool: return c > 0)
 
@@ -1343,7 +1385,7 @@ func _start_run(song: Dictionary, battle: Dictionary = {}) -> void:
 	_session.finished.connect(_on_run_finished)
 	_session.quit_to_menu.connect(func() -> void:
 		if _battle_racing:
-			_leave_battle("You left the battle.")
+			_leave_battle("You closed the lobby." if Battle.is_host() else "You left the lobby.")
 		else:
 			_show_route())
 	_session.restart_requested.connect(func() -> void: _start_run(_current_song))
@@ -1449,7 +1491,7 @@ func _on_run_finished(result: Dictionary) -> void:
 
 ## The name of the region this run opened, or "".
 func _newly_opened(open_before: Array[bool]) -> String:
-	if _options.has("unlock-all"):
+	if _unlock_all():
 		return ""
 	var open_now: Array[bool] = _open_regions()
 	for i: int in open_now.size():
@@ -1646,6 +1688,9 @@ func _battle_standings_model() -> Dictionary:
 			detail = "left the battle"
 		elif not result.is_empty() and bool(result.get("failed", false)):
 			detail = "out of gas at %d%% of the song" % int(round(float(result.get("progress", 0.0)) * 100.0))
+		elif not result.is_empty() and bool(result.get("ended", false)):
+			detail = "song ended at %d%%  ·  max combo %d" % [int(round(float(result.get("progress", 0.0)) * 100.0)),
+				int(result.get("max_combo", 0))]
 		elif not result.is_empty():
 			detail = "grade %s  ·  accuracy %d%%  ·  max combo %d" % [str(result.get("grade", "")),
 				int(round(float(result.get("accuracy", 0.0)) * 100.0)), int(result.get("max_combo", 0))]
@@ -1654,7 +1699,8 @@ func _battle_standings_model() -> Dictionary:
 	var headline: String = "WAITING FOR THE OTHERS"
 	if final and not standings.is_empty():
 		headline = "YOU WIN" if bool(standings[0]["me"]) else "%s WINS" % str(standings[0]["name"]).to_upper()
-	return {"kind": "standings", "final": final, "headline": headline, "rows": rows, "is_host": Battle.is_host()}
+	return {"kind": "standings", "final": final, "headline": headline, "rows": rows, "is_host": Battle.is_host(),
+		"can_end": Battle.is_host() and Battle.phase == Battle.Phase.RACING and not bool(Battle.race.get("cut", false))}
 
 
 func _battle_key(code: Key) -> void:
@@ -1699,14 +1745,18 @@ func _battle_key(code: Key) -> void:
 						Battle.draw()
 				KEY_ESCAPE:
 					_click()
-					_leave_battle("You left the battle.")
+					_battle_leave_asked()
 		_:
 			if (code == KEY_ENTER or code == KEY_KP_ENTER) and Battle.is_host() and Battle.race_over():
 				_click()
 				Battle.back_to_lobby()
+			elif code == KEY_X and Battle.is_host() and Battle.phase == Battle.Phase.RACING and not _battle_revealing:
+				# Waiting on the others after your own run: the host can end the song for everyone.
+				_click()
+				Battle.end_race()
 			elif code == KEY_ESCAPE:
 				_click()
-				_leave_battle("You left the battle.")
+				_battle_leave_asked()
 
 
 func _on_battle_action(action: String, arg: Variant) -> void:
@@ -1733,6 +1783,10 @@ func _on_battle_action(action: String, arg: Variant) -> void:
 			_show_route()
 		"draw":
 			Battle.draw()
+		"end_song":
+			if Battle.is_host() and Battle.phase == Battle.Phase.RACING and not _battle_revealing:
+				_click()
+				Battle.end_race()
 		"copied":
 			_click()
 		"back":
@@ -1866,8 +1920,12 @@ func _on_race_starting(song_id: String, level: String, pool: Array, zero_usec: i
 		"%s  ·  %s%s" % [level.to_upper(), region_name.to_upper(), practice_note], reveal_seconds)
 	await get_tree().create_timer(reveal_seconds).timeout
 	_battle_revealing = false
-	if Battle.phase != Battle.Phase.RACING:
-		return  # the battle closed during the reveal
+	if Battle.phase == Battle.Phase.NONE:
+		return  # the battle closed during the reveal (_on_battle_closed redrew the screen)
+	if Battle.phase != Battle.Phase.RACING or Battle.results.has(Battle.me()):
+		# The host ended the song during the reveal: no run to drive, straight to the standings.
+		_show_battle()
+		return
 	_start_run(song, {"level": level, "zero": zero_usec})
 
 
@@ -1890,6 +1948,38 @@ func _on_battle_closed(reason: String) -> void:
 	_battle_message = reason
 	if _screen == Screen.BATTLE or _screen == Screen.PLAYING or _screen == Screen.ROUTE or _screen == Screen.SPECTATE:
 		_show_battle()
+
+
+## Escape (or Leave) in the lobby or the standings. Anyone but the host just leaves the lobby; the
+## host is asked first, because the host leaving closes the lobby for everyone (2026-12-08, Evan:
+## "make leave battle more clear it ends the lobby").
+func _battle_leave_asked() -> void:
+	if not Battle.is_host():
+		_leave_battle("You left the lobby.")
+		return
+	if _menu:
+		return
+	var items: Array[Dictionary] = [
+		{"text": "Stay in the lobby", "key_text": Ui.back_key(), "action": _close_menu},
+		{"text": "Close it for everyone", "key": KEY_Q, "key_text": "Q", "action": func() -> void:
+			_close_menu()
+			_leave_battle("You closed the lobby.")},
+	]
+	_menu = MenuOverlay.new().setup("CLOSE THE LOBBY?", items, _close_menu, Ui.ACCENT,
+		"You're the host: the battle ends for\neveryone, and the code stops working.", _click)
+	_ui.add_child(_menu)
+
+
+## The host ended the song (Battle.race_cut): this player's run stops where it is and its numbers go
+## in like any finish, then the standings. A player watching someone else already has theirs in.
+func _on_race_cut() -> void:
+	var by: String = "You ended the song." if Battle.is_host() else "The host ended the song."
+	if _battle_racing and _session:
+		_session.end_early()
+		_show_toast(by)
+	elif _battle_revealing:
+		# Still in the draw's reveal: there is no run to stop, only a zero to file.
+		Battle.finish({"score": 0, "progress": 0.0, "ended": true})
 
 
 func _leave_battle(message: String) -> void:
@@ -1948,21 +2038,15 @@ func _earn_item() -> void:
 	_item_slot.earn(BattleItems.roll(place, rows.size(), _item_rng))
 
 
-## 1, 2 or 3 in a battle run: send the held attack to that panel's rival, or use the held boost.
-## Space uses a boost (the slot says SPACE USE); it does nothing with an attack, which needs a rival.
+## Space in a battle run: send the held attack to a rival picked at random, or use the held boost
+## (2026-12-08, Evan: "make items just go on space. and random target"; 1, 2 and 3 picked the rival).
 func _item_key(code: Key) -> void:
-	var index: int = [KEY_1, KEY_2, KEY_3].find(code)
-	if index < 0:
-		index = [KEY_KP_1, KEY_KP_2, KEY_KP_3].find(code)
-	if code == KEY_SPACE and _item_slot != null and _item_slot.state == ItemSlot.State.READY \
-			and not BattleItems.is_attack(_item_slot.item):
-		index = 0
-	if index < 0 or _item_slot == null or _item_slot.state != ItemSlot.State.READY or _rival_bar == null:
+	if code != KEY_SPACE or _item_slot == null or _item_slot.state != ItemSlot.State.READY or _rival_bar == null:
 		return
 	var item: String = _item_slot.item
 	var target: int = Battle.me()
 	if BattleItems.is_attack(item):
-		target = _rival_bar.target_peer(index)
+		target = _rival_bar.random_target(_item_rng)
 		if target == 0:
 			_item_effects.feed("THEY'RE OUT", item, false)
 			return
@@ -2023,16 +2107,12 @@ func _report_race(delta: float) -> void:
 	_battle_hit_lanes = 0
 	_battle_miss_lanes = 0
 	if _rival_bar:
-		_rival_bar.aiming = _item_slot != null and _item_slot.state == ItemSlot.State.READY \
-			and BattleItems.is_attack(_item_slot.item)
 		_rival_bar.refresh(delta)
-		if _rival_bar.aiming and _item_slot:
-			_item_slot.set_targets(_rival_bar.targets())
 	if _item_slot and _item_effects:
 		_item_slot.set_progress(float(judge.combo % BattleItems.COMBO_STEP) / BattleItems.COMBO_STEP)
-		# Automatic test races (--battle-auto, WASD test runs): the bot fires its items at the first rival.
+		# Automatic test races (--battle-auto, WASD test runs): the bot fires its items as a player would.
 		if Battle.auto and _item_slot.state == ItemSlot.State.READY:
-			_item_key(KEY_1)
+			_item_key(KEY_SPACE)
 		var line: Array = _item_effects.status()
 		_item_slot.set_status(str(line[0]), line[1])
 
@@ -2080,6 +2160,11 @@ func _spectate_key(code: Key) -> void:
 			_spectate.watch_index(int(code) - int(KEY_1))
 		KEY_KP_1, KEY_KP_2, KEY_KP_3:
 			_spectate.watch_index(int(code) - int(KEY_KP_1))
+		KEY_X:
+			# The host, out of gas and watching, can still end the song for everyone.
+			if Battle.is_host() and Battle.phase == Battle.Phase.RACING:
+				_click()
+				Battle.end_race()
 		KEY_ESCAPE:
 			_click()
 			_show_battle()
@@ -2132,16 +2217,17 @@ func _show_settings() -> void:
 		var key: String = SETTING_ROWS[i]
 		var selected: bool = i == _settings_row
 		var row := Ui.card(selected)
-		var y: float = 190.0 + i * 74.0
-		Ui.anchor(row, 0.5, 0.0, 0.5, 0.0, -520, y, 520, y + 64)
-		var name := Ui.label(str(SETTING_NAMES[key]), 28, Ui.TEXT if selected else Ui.MUTED)
-		Ui.anchor(name, 0.0, 0.0, 0.6, 1.0, 26, 12, 0, -10)
+		# Ten rows since volume and unlock-all joined (2026-12-08): a little tighter, above the hint.
+		var y: float = 170.0 + i * 64.0
+		Ui.anchor(row, 0.5, 0.0, 0.5, 0.0, -520, y, 520, y + 56)
+		var name := Ui.shrink_to_fit(Ui.label(str(SETTING_NAMES[key]), 28, Ui.TEXT if selected else Ui.MUTED), 640.0, 18)
+		Ui.anchor(name, 0.0, 0.0, 0.66, 1.0, 26, 8, 0, -8)
 		row.add_child(name)
 		var shown: String = _setting_text(key)
 		if selected:
 			shown = "ENTER  " + shown if key == "timing" else "‹   %s   ›" % shown
 		var current := Ui.label(shown, 28, Ui.ACCENT if selected else Ui.TEXT, HORIZONTAL_ALIGNMENT_RIGHT)
-		Ui.anchor(current, 0.45, 0.0, 1.0, 1.0, 0, 12, -26, -10, HORIZONTAL_ALIGNMENT_RIGHT)
+		Ui.anchor(current, 0.45, 0.0, 1.0, 1.0, 0, 8, -26, -8, HORIZONTAL_ALIGNMENT_RIGHT)
 		row.add_child(current)
 		_on_click(row, func() -> void:
 			if _settings_row == i:
@@ -2157,7 +2243,7 @@ func _show_settings() -> void:
 func _setting_text(key: String) -> String:
 	var current: Variant = Settings.value(_save.settings, key) if key != "timing" else null
 	match key:
-		"music", "effects":
+		"volume", "music", "effects":
 			return "%d%%" % int(round(float(current) * 100.0))
 		"note_speed":
 			return str(Settings.NOTE_SPEEDS[int(current)][0])
@@ -2189,7 +2275,7 @@ func _change_setting(step: int) -> void:
 	var key: String = SETTING_ROWS[_settings_row]
 	var current: Variant = Settings.value(_save.settings, key) if key != "timing" else null
 	match key:
-		"music", "effects":
+		"volume", "music", "effects":
 			_save.settings[key] = clampf(snappedf(float(current) + 0.1 * step, 0.1), 0.0, 1.0)
 		"note_speed":
 			_save.settings[key] = clampi(int(current) + step, 0, Settings.NOTE_SPEEDS.size() - 1)

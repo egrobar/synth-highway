@@ -143,6 +143,8 @@ var _offsets: Array[float] = []
 ## Lane -> notes missed or holds dropped there.
 var _trouble: Dictionary = {}
 var _progress_at_end: float = 1.0
+## The host ended the battle's song early (end_early): the run stopped short without running out of gas.
+var _ended_early: bool = false
 # Reading the run for the world (never for scoring).
 var _streak_gap: float = STREAK_GAP
 var _last_onset: float = -INF
@@ -346,6 +348,9 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or event.echo or _ended or not is_instance_valid(clock):
 		return
 	var key: InputEventKey = event
+	# − and + are the overall volume, main.gd's on every screen: a menu here must not eat them.
+	if Settings.volume_step(key.physical_keycode) != 0:
+		return
 	if key.pressed and _handle_control_key(key.physical_keycode):
 		get_viewport().set_input_as_handled()
 		return
@@ -611,23 +616,49 @@ func _pause() -> void:
 	_hud.add_child(_pause_menu)
 
 
-## A battle's keys outside the instrument: Escape or Backspace opens the leave menu (the song plays on
+## A battle's keys outside the instrument: Escape or Backspace opens the battle menu (the song plays on
 ## under it, and the home keys still play: only the menu's own keys go to it), and closes it again.
+## The host can end the song for everyone there (X: Battle.end_race, the standings come up and the lobby
+## stays), and says what leaving does: the host's Q closes the lobby for everyone, anyone else's only
+## takes them out of it (2026-12-08, Evan: "needs an exit song for host. and make leave battle more clear
+## it ends the lobby"; it used to be just Keep racing and Leave the battle).
 func _battle_key(code: Key) -> bool:
 	if _battle_menu:
-		if KeyMap.lane_for(code) >= 0 and code != KEY_Q:
+		if KeyMap.lane_for(code) >= 0:
 			return false
 		return _battle_menu.handle_key(KEY_ESCAPE if code == KEY_BACKSPACE else code)
 	if code != KEY_ESCAPE and code != KEY_BACKSPACE:
 		return false
+	var host: bool = Battle.is_host()
 	var items: Array[Dictionary] = [
 		{"text": "Keep racing", "key_text": Ui.back_key(), "action": _close_battle_menu},
-		{"text": "Leave the battle", "key": KEY_Q, "key_text": "Q", "action": func() -> void: quit_to_menu.emit()},
 	]
+	var note: String = "The song plays on: the others are still driving.\nLeaving takes you out of the lobby."
+	if host:
+		items.append({"text": "End the song", "key": KEY_X, "key_text": "X", "action": func() -> void:
+			_close_battle_menu()
+			Battle.end_race()})
+		items.append({"text": "Close the lobby", "key": KEY_Q, "key_text": "Q", "action": func() -> void: quit_to_menu.emit()})
+		note = "End the song: everyone goes to the standings.\nClose the lobby: the battle ends for everyone."
+	else:
+		items.append({"text": "Leave the lobby", "key": KEY_Q, "key_text": "Q", "action": func() -> void: quit_to_menu.emit()})
 	_battle_menu = MenuOverlay.new().setup("STILL RACING", items, _close_battle_menu, Ui.ACCENT,
-		"The song plays on: the others are still driving.", func() -> void: _play(_sfx, "ui"))
+		note, func() -> void: _play(_sfx, "ui"))
 	_hud.add_child(_battle_menu)
 	return true
+
+
+## The host ended the battle's song (Battle.race_cut): the run stops here, its numbers as they stand.
+func end_early() -> void:
+	if _ended:
+		return
+	_close_battle_menu()
+	if _failed_at_usec >= 0:
+		_finish(true)
+		return
+	_progress_at_end = clampf(clock.now() / maxf(chart.last_note_end(), 0.001), 0.0, 1.0)
+	_ended_early = true
+	_finish(false)
 
 
 func _close_battle_menu() -> void:
@@ -759,13 +790,14 @@ func _finish(failed: bool) -> void:
 		trouble.append([lane, int(_trouble[lane])])
 	trouble.sort_custom(func(a: Array, b: Array) -> bool: return int(a[1]) > int(b[1]) or (int(a[1]) == int(b[1]) and int(a[0]) < int(b[0])))
 	finished.emit({
-		"practice": _practice, "speed": _speed, "progress": _progress_at_end if failed else 1.0,
+		"practice": _practice, "speed": _speed, "progress": _progress_at_end if failed or _ended_early else 1.0,
+		"ended": _ended_early,
 		# The median, so a few wild presses do not hide a steady habit of rushing or dragging.
 		"typical_offset": sorted_offsets[sorted_offsets.size() / 2] if sorted_offsets.size() >= 8 else 0.0,
 		"offsets_counted": sorted_offsets.size(), "trouble": trouble,
 		"lead_open_share": snappedf(_lead_time_open / maxf(_lead_time_total, 0.001), 0.001),
 		"song_id": chart.id, "title": chart.title, "failed": failed, "difficulty": chart.difficulty, "theme": chart.theme,
-		"score": judge.score(), "grade": "" if failed else judge.grade(), "accuracy": judge.accuracy(),
+		"score": judge.score(), "grade": "" if failed or _ended_early else judge.grade(), "accuracy": judge.accuracy(),
 		"hits": judge.hits, "total": chart.notes.size(), "perfects": judge.perfects, "goods": judge.goods,
 		"misses": judge.misses, "wrong": judge.wrong_presses, "max_combo": judge.max_combo,
 		"holds_completed": judge.holds_completed, "holds_dropped": judge.holds_dropped, "holds_total": holds_total,

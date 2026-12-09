@@ -11,6 +11,13 @@ extends Control
 ## Every screen has a Back (or Leave) button in its top-left corner for the mouse, which acts as
 ## Escape does ("back").
 ##
+## The code box takes a paste (2026-12-08, Evan: "add paste into the code spot"): Ctrl+V / Cmd+V, or the
+## Paste button beside it, and a pasted message keeps just the code in it (paste_text). In a browser
+## Godot cancels every key press on its canvas, Cmd+V included, so the browser never pasted: while the
+## box has focus, a listener ahead of Godot's lets that one shortcut through and hands the paste event's
+## text over (_arm_web_paste). The button reads the clipboard itself (navigator.clipboard), which a page
+## may refuse; then it says to press the keys.
+##
 ## main.gd owns the keys and the network and calls present(model) whenever something changes; this
 ## only draws, and says what was clicked through `acted`. The models:
 ##   connect   {"kind", "online": bool, "lan": bool, "input": ""|"code"|"address", "busy": bool, "message"}
@@ -19,7 +26,7 @@ extends Control
 ##              "difficulty", "practice": {"on": bool, "text"} (the host's P, for everyone),
 ##              "is_host", "can_draw", "draw_note", "ping": int, "message"}
 ##   standings {"kind", "final": bool, "headline", "rows": [{"place", "name", "score", "detail", "me",
-##              "dim"}], "is_host"}
+##              "dim"}], "is_host", "can_end" (the host, others still driving: X / End the song)}
 
 signal acted(action: String, arg: Variant)
 
@@ -34,6 +41,30 @@ var _reveal: Control
 var _code: String = ""
 var _copy_label: Label
 var _copied_until: int = 0
+## Web paste (see the header): the callbacks the page's listeners call, kept alive here, and whether
+## the page is passing Cmd/Ctrl+V through to the browser right now.
+var _paste_cb: JavaScriptObject
+var _paste_fail_cb: JavaScriptObject
+var _paste_armed: bool = false
+var _paste_note: Label
+
+## Installs the page's paste listeners once: a keydown listener that runs before Godot's and stops a
+## Cmd/Ctrl+V from reaching it (so the browser pastes instead of Godot cancelling it), and a paste
+## listener that hands the text to the game. Both do nothing unless the game arms them.
+const _WEB_PASTE_JS := """
+if (!window.__shPaste) {
+  window.__shPaste = {armed: false, cb: null, fail: null};
+  window.addEventListener('keydown', function (e) {
+    if (window.__shPaste.armed && (e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyV') {
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  window.addEventListener('paste', function (e) {
+    if (!window.__shPaste.armed || !window.__shPaste.cb) return;
+    window.__shPaste.cb((e.clipboardData && e.clipboardData.getData('text')) || '');
+  }, true);
+}
+"""
 
 
 func _ready() -> void:
@@ -67,6 +98,91 @@ func present(model: Dictionary) -> void:
 
 func has_input_focus() -> bool:
 	return _input != null and _input.has_focus()
+
+
+func _process(_delta: float) -> void:
+	_arm_web_paste(is_instance_valid(_input) and _input.has_focus() and is_visible_in_tree())
+
+
+func _exit_tree() -> void:
+	_arm_web_paste(false)
+
+
+## Puts `text` in the code box: for a lobby code, the six-character code in it (a whole "join my battle:
+## ABC123" message pasted at once keeps ABC123), else the letters and digits, upper case; for an address,
+## the text without spaces.
+func paste_text(text: String) -> void:
+	if not is_instance_valid(_input):
+		return
+	var clean: String = text.strip_edges()
+	if _input.max_length == 6:
+		# Of the six-character words in it, the one that looks most like a code: written in capitals
+		# as the game shows codes, or with a digit in it ("Join me! Code QW12ER, thanks" keeps QW12ER,
+		# not THANKS). On a tie, the last.
+		var found: String = ""
+		var best: int = -1
+		var regex := RegEx.create_from_string("(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])")
+		var digit := RegEx.create_from_string("[0-9]")
+		for m: RegExMatch in regex.search_all(clean):
+			var word: String = m.get_string()
+			var score: int = (2 if word == word.to_upper() else 0) + (2 if digit.search(word) != null else 0)
+			if score >= best:
+				best = score
+				found = word.to_upper()
+		if found.is_empty():
+			var kept: PackedStringArray = []
+			for c: String in clean.to_upper():
+				if (c >= "A" and c <= "Z") or (c >= "0" and c <= "9"):
+					kept.append(c)
+			found = "".join(kept).left(6)
+		clean = found
+	else:
+		clean = clean.replace(" ", "").left(_input.max_length)
+	if clean.is_empty():
+		_note("Nothing to paste: copy the code first.")
+		return
+	_input.text = clean
+	_input.caret_column = clean.length()
+	_input.grab_focus()
+	_note("")
+
+
+## The Paste button: the clipboard straight into the box. A browser may refuse the page the clipboard
+## (permissions, or the game's frame): then the note says to press the keys, which always work.
+func paste_from_clipboard() -> void:
+	if not OS.has_feature("web"):
+		paste_text(DisplayServer.clipboard_get())
+		return
+	_ensure_web_paste()
+	JavaScriptBridge.eval("""
+navigator.clipboard.readText().then(function (t) { if (window.__shPaste.cb) window.__shPaste.cb(t); })
+  .catch(function (e) { if (window.__shPaste.fail) window.__shPaste.fail(String(e)); });
+""", true)
+
+
+func _ensure_web_paste() -> void:
+	if _paste_cb != null:
+		return
+	JavaScriptBridge.eval(_WEB_PASTE_JS, true)
+	_paste_cb = JavaScriptBridge.create_callback(func(args: Array) -> void: paste_text(str(args[0]) if not args.is_empty() else ""))
+	_paste_fail_cb = JavaScriptBridge.create_callback(func(_args: Array) -> void:
+		_note("Press %s to paste." % ("Cmd+V" if OS.has_feature("web_macos") else "Ctrl+V")))
+	var state: JavaScriptObject = JavaScriptBridge.get_interface("window").__shPaste
+	state.cb = _paste_cb
+	state.fail = _paste_fail_cb
+
+
+func _arm_web_paste(on: bool) -> void:
+	if on == _paste_armed or not OS.has_feature("web"):
+		return
+	_ensure_web_paste()
+	_paste_armed = on
+	JavaScriptBridge.eval("window.__shPaste.armed = %s;" % ("true" if on else "false"), true)
+
+
+func _note(text: String) -> void:
+	if is_instance_valid(_paste_note):
+		_paste_note.text = text
 
 
 # ---------------------------------------------------------------- connect
@@ -116,10 +232,20 @@ func _draw_connect(model: Dictionary) -> void:
 		_input.gui_input.connect(func(e: InputEvent) -> void:
 			if e is InputEventKey and e.pressed and (e as InputEventKey).physical_keycode == KEY_ESCAPE:
 				get_viewport().set_input_as_handled()
-				acted.emit("cancel_input", null))
+				acted.emit("cancel_input", null)
+			# The box's own paste would cut a pasted message at six characters ("JOIN M"): paste_text
+			# finds the code in it. (In a browser the shortcut never gets here: _arm_web_paste.)
+			elif e is InputEventKey and e.pressed and e.is_action("ui_paste"):
+				get_viewport().set_input_as_handled()
+				paste_text(DisplayServer.clipboard_get()))
 		_content.add_child(_input)
 		_input.grab_focus.call_deferred()
-		_line("ENTER to join", 686.0, 22, Ui.MUTED)
+		_paste_button(Vector2(256, 622))
+		var paste_keys: String = "CMD+V" if OS.has_feature("macos") or OS.has_feature("web_macos") else "CTRL+V"
+		_line("ENTER to join        %s to paste" % paste_keys, 686.0, 22, Ui.MUTED)
+		_paste_note = Ui.label("", 22, Ui.WARM, HORIZONTAL_ALIGNMENT_CENTER)
+		Ui.anchor(_paste_note, 0.5, 0.0, 0.5, 0.0, 256, 676, 560, 704)
+		_content.add_child(_paste_note)
 	var message: String = str(model.get("message", ""))
 	if not message.is_empty():
 		_line(message, 728.0, 26, Ui.WARM)
@@ -130,7 +256,8 @@ func _draw_connect(model: Dictionary) -> void:
 
 func _draw_lobby(model: Dictionary) -> void:
 	_content.add_child(Ui.dim_panel(0.74))
-	_back_button("Leave")
+	# What leaving does, on the button (2026-12-08): the host's closes the lobby for everyone.
+	_back_button("Close lobby" if bool(model.get("is_host", false)) else "Leave lobby", 300.0)
 	var heading := Ui.heading("BATTLE LOBBY", 60, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	Ui.anchor(heading, 0.0, 0.0, 1.0, 0.0, 0, 30, 0, 102, HORIZONTAL_ALIGNMENT_CENTER)
 	_content.add_child(heading)
@@ -267,19 +394,19 @@ func _draw_lobby(model: Dictionary) -> void:
 		var ping_label := Ui.caption("ping %d ms" % ping, 20, Ui.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 		Ui.anchor(ping_label, 1.0, 0.0, 1.0, 0.0, -260, 24, -30, 48, HORIZONTAL_ALIGNMENT_RIGHT)
 		_content.add_child(ping_label)
-	_hint(("S  pick your song        TAB  difficulty        P  practice        ENTER  draw        C  copy code        ESC  leave") if is_host
-		else "S  pick your song        C  copy code        ESC  leave")
+	_hint(("S  pick your song        TAB  difficulty        P  practice        ENTER  draw        C  copy code        ESC  close lobby") if is_host
+		else "S  pick your song        C  copy code        ESC  leave lobby")
 
 
 # ---------------------------------------------------------------- standings
 
 func _draw_standings(model: Dictionary) -> void:
 	_content.add_child(Ui.dim_panel(0.7))
-	_back_button("Leave")
+	_back_button("Close lobby" if bool(model.get("is_host", false)) else "Leave lobby", 300.0)
 	var final: bool = bool(model.get("final", false))
 	# A long winner's name ("EVANGELINE ROBERTSON WINS") steps down to stay clear of the Leave button.
 	var heading := Ui.shrink_to_fit(Ui.heading(str(model.get("headline", "")), 76, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER),
-		Ui.DESIGN_WIDTH - 2.0 * 280.0, 40)
+		Ui.DESIGN_WIDTH - 2.0 * 360.0, 40)
 	Ui.anchor(heading, 0.0, 0.0, 1.0, 0.0, 0, 60, 0, 150, HORIZONTAL_ALIGNMENT_CENTER)
 	_content.add_child(heading)
 	_line("FINAL STANDINGS" if final else "STILL DRIVING: THE ORDER SO FAR", 154.0, 24, Ui.MUTED)
@@ -308,10 +435,13 @@ func _draw_standings(model: Dictionary) -> void:
 		Ui.anchor(score, 1.0, 0.0, 1.0, 1.0, -380, 12, -30, -12, HORIZONTAL_ALIGNMENT_RIGHT)
 		card.add_child(score)
 	if final:
-		_hint("ENTER  next race        ESC  leave the battle" if bool(model.get("is_host", false))
-			else "The host starts the next race        ESC  leave the battle")
+		_hint("ENTER  next race        ESC  close the lobby" if bool(model.get("is_host", false))
+			else "The host starts the next race        ESC  leave the lobby")
+	elif bool(model.get("can_end", false)):
+		_end_song_button()
+		_hint("X  end the song for everyone        ESC  close the lobby")
 	else:
-		_hint("ESC  leave the battle")
+		_hint("ESC  close the lobby" if bool(model.get("is_host", false)) else "ESC  leave the lobby")
 
 
 # ---------------------------------------------------------------- the draw
@@ -447,10 +577,43 @@ func _copy_button(at: Vector2) -> void:
 	button.add_child(_copy_label)
 
 
-## Back (or Leave) in the top-left corner, for the mouse: it does what Escape does.
-func _back_button(text: String) -> void:
+## The Paste button right of the code box, its top-left at `at` from the screen's top centre.
+func _paste_button(at: Vector2) -> void:
 	var button := Ui.card(false)
-	Ui.anchor(button, 0.0, 0.0, 0.0, 0.0, 32, 28, 252, 82)
+	Ui.anchor(button, 0.5, 0.0, 0.5, 0.0, at.x, at.y, at.x + 150, at.y + 50)
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			paste_from_clipboard())
+	_content.add_child(button)
+	var label := Ui.label("Paste", 24, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	Ui.anchor(label, 0.0, 0.0, 1.0, 1.0, 0, 0, 0, 0, HORIZONTAL_ALIGNMENT_CENTER)
+	button.add_child(label)
+
+
+## The host's End the song, under the standings while others still drive (X does the same).
+func _end_song_button() -> void:
+	var button := Ui.card(false)
+	Ui.anchor(button, 0.5, 1.0, 0.5, 1.0, -170, -136, 170, -80)
+	_clickable(button, "end_song")
+	_content.add_child(button)
+	var key := Ui.caption("X", 22, Ui.ACCENT)
+	key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	Ui.anchor(key, 0.0, 0.0, 0.0, 1.0, 20, 0, 60, 0)
+	button.add_child(key)
+	var label := Ui.label("End the song", 26, Ui.TEXT, HORIZONTAL_ALIGNMENT_RIGHT)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	Ui.anchor(label, 0.0, 0.0, 1.0, 1.0, 60, 0, -22, 0, HORIZONTAL_ALIGNMENT_RIGHT)
+	button.add_child(label)
+
+
+## Back (or Leave) in the top-left corner, for the mouse: it does what Escape does. `width` grows it for
+## a longer word ("Close lobby").
+func _back_button(text: String, width: float = 220.0) -> void:
+	var button := Ui.card(false)
+	Ui.anchor(button, 0.0, 0.0, 0.0, 0.0, 32, 28, 32 + width, 82)
 	_clickable(button, "back")
 	_content.add_child(button)
 	var key := Ui.caption(Ui.back_key(), 18, Ui.MUTED)

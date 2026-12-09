@@ -2,13 +2,12 @@ class_name ItemSlot
 extends Control
 ## The battle's item slot, top left under your combo and gas (BattleItems): when you earn a box, a
 ## cube with the items' icons on its faces spins and slows, lands face-on with what you got, and waits
-## for 1, 2 or 3 (main.gd sends or uses it, then take()). Between boxes it shows how close the next
+## for Space (main.gd sends or uses it, then take()). Between boxes it shows how close the next
 ## one is (set_progress), and under it whatever boost you have running (set_status).
 ##
-## Holding an attack, the slot lists which key sends it to whom ("1 JO", "2 SAM": set_targets, from
-## the rivals' panels left to right), a rival who is out greyed. It used to say "1 2 3 SEND" on one
-## pill, which read as "press any of them" (Evan, 2026-12-02: "it shows 1 2 3 on single item, like i
-## can press any button for it"). A boost says SPACE USE (1, 2 and 3 still use it too).
+## Every item goes on Space since 2026-12-08 (Evan: "make items just go on space. and random target"):
+## an attack says SPACE SEND and hits a rival picked at random, a boost says SPACE USE. Before, 1, 2 and
+## 3 picked the rival, and the slot listed which key went to whom.
 ##
 ## The cube is real 3D in a small view of its own (six unshaded faces, no lights): a few draw calls.
 
@@ -40,11 +39,6 @@ var _status: Label
 var _bar_track: ColorRect
 var _bar: ColorRect
 var _empty_icon: TextureRect
-## Holding an attack: the rows "key, rival" (set_targets), and what they last showed.
-var _targets_box: Control
-var _targets_shown: Array = []
-const TARGET_TOP := 210.0
-const TARGET_ROW := 32.0
 
 
 func _ready() -> void:
@@ -72,7 +66,7 @@ func _ready() -> void:
 	_name = Ui.label("", 22, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	Ui.anchor(_name, 0.0, 0.0, 1.0, 0.0, 6, 178, -6, 206, HORIZONTAL_ALIGNMENT_CENTER)
 	add_child(_name)
-	# "1 2 3 SEND" on a filled pill in the accent colour: bare small text didn't read at the web size.
+	# "SPACE SEND" on a filled pill in the accent colour: bare small text didn't read at the web size.
 	_hint_pill = Panel.new()
 	var pill_box := StyleBoxFlat.new()
 	pill_box.bg_color = Ui.ACCENT
@@ -100,10 +94,6 @@ func _ready() -> void:
 	_status.add_theme_constant_override("outline_size", 6)
 	_status.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	add_child(_status)
-	_targets_box = Control.new()
-	_targets_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	Ui.anchor(_targets_box, 0.0, 0.0, 1.0, 0.0, 10, TARGET_TOP, -10, TARGET_TOP + TARGET_ROW * 3.0)
-	add_child(_targets_box)
 	_rng.randomize()
 	_show_state()
 	_fit.call_deferred()
@@ -182,37 +172,6 @@ func take() -> String:
 	return held
 
 
-## Who each key sends the held attack to: [[key text, name, still racing], ...], left to right.
-func set_targets(targets: Array) -> void:
-	if targets == _targets_shown:
-		return
-	_targets_shown = targets.duplicate(true)
-	for child: Node in _targets_box.get_children():
-		child.queue_free()
-	for i: int in targets.size():
-		var row: Array = targets[i]
-		var live: bool = bool(row[2])
-		var y: float = i * TARGET_ROW
-		var chip := Panel.new()
-		var chip_box := StyleBoxFlat.new()
-		chip_box.bg_color = Ui.ACCENT if live else Color(1, 1, 1, 0.15)
-		chip_box.set_corner_radius_all(6)
-		chip.add_theme_stylebox_override("panel", chip_box)
-		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		Ui.anchor(chip, 0.0, 0.0, 0.0, 0.0, 4, y + 2, 32, y + TARGET_ROW - 4)
-		_targets_box.add_child(chip)
-		var key := Ui.caption(str(row[0]), 20, Color(0.04, 0.03, 0.06) if live else Ui.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-		key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		Ui.anchor(key, 0.0, 0.0, 1.0, 1.0, 0, 0, 0, 0, HORIZONTAL_ALIGNMENT_CENTER)
-		chip.add_child(key)
-		var name := Ui.label(("→ " + str(row[1])) if live else (str(row[1]) + "  out"), 21, Ui.TEXT if live else Ui.MUTED)
-		name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		Ui.shrink_to_fit(name, SIZE.x - 64.0, 13)
-		Ui.anchor(name, 0.0, 0.0, 1.0, 0.0, 40, y, 0, y + TARGET_ROW - 2)
-		_targets_box.add_child(name)
-	_size_for_state()
-
-
 ## How far along the streak is toward the next box, 0 to 1 (shown while the slot is empty).
 func set_progress(fraction: float) -> void:
 	_bar.anchor_right = clampf(fraction, 0.0, 1.0)
@@ -225,19 +184,10 @@ func set_status(text: String, color: Color = Ui.WARM) -> void:
 	_status.add_theme_color_override("font_color", color)
 
 
-## Taller while it lists an attack's targets, so the rows sit inside the slot's frame.
-func _size_for_state() -> void:
-	var rows: int = _targets_shown.size() if _targets_box.visible else 0
-	offset_bottom = offset_top + (TARGET_TOP + TARGET_ROW * rows + 8.0 if rows > 0 else SIZE.y)
-
-
 func _show_state() -> void:
 	var empty: bool = state == State.EMPTY
-	var aiming: bool = state == State.READY and BattleItems.is_attack(item)
 	_empty_icon.visible = empty
-	_hint_pill.visible = state == State.READY and not aiming
-	_targets_box.visible = aiming
-	_size_for_state()
+	_hint_pill.visible = state == State.READY
 	_view.visible = not empty
 	_bar_track.visible = empty
 	if empty:
@@ -250,7 +200,7 @@ func _show_state() -> void:
 	else:
 		_name.text = BattleItems.item_name(item)
 		Ui.shrink_to_fit(_name, SIZE.x - 16.0, 14)
-		_hint.text = "" if BattleItems.is_attack(item) else "SPACE  USE"
+		_hint.text = "SPACE  SEND" if BattleItems.is_attack(item) else "SPACE  USE"
 		_hint.add_theme_color_override("font_color", Color(0.04, 0.03, 0.06))
 		_hint.remove_theme_color_override("font_shadow_color")
 

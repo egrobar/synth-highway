@@ -294,8 +294,9 @@ func _build_hud(my_line: String) -> void:
 	Ui.shrink_to_fit(mine, 270.0, 16)
 	Ui.anchor(mine, 0.0, 0.0, 1.0, 1.0, 16, 0, -12, 0)
 	mine_card.add_child(mine)
-	var hint := Ui.caption("1 2 3  OR  ← →   SWITCH DRIVER        CLICK A NAME        %s   STANDINGS" % Ui.back_key(),
-		27, Ui.ACCENT, HORIZONTAL_ALIGNMENT_CENTER)
+	# The host can end the song from here too (main.gd _spectate_key; 2026-12-08).
+	var hint := Ui.caption("1 2 3  OR  ← →   SWITCH DRIVER        CLICK A NAME        %s%s   STANDINGS"
+		% ["X   END THE SONG        " if Battle.is_host() else "", Ui.back_key()], 27, Ui.ACCENT, HORIZONTAL_ALIGNMENT_CENTER)
 	hint.add_theme_constant_override("outline_size", 6)
 	hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	Ui.shrink_to_fit(hint, Ui.DESIGN_WIDTH - 80.0, 14)

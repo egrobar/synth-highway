@@ -16,6 +16,10 @@ var settings: Dictionary = Settings.DEFAULTS.duplicate()
 var route_start: String = ""
 ## Region ids a save from before the loop had open (RouteLoop.old_chain_open): they stay open.
 var route_kept: Array[String] = []
+## The file was written before the loop existed: it has no "route" at all (every save since writes one).
+## Only such a save is moved onto the loop (main.gd _adopt_old_progress). A new player with the
+## Unlock every region switch on has bests and no start too, and must not be taken for one (2026-12-08).
+var from_before_loop: bool = false
 
 
 static func load_or_new() -> SaveData:
@@ -31,6 +35,7 @@ static func load_or_new() -> SaveData:
 		for key: String in stored:
 			# The first build kept one best per song; those were Normal runs.
 			save.best[key if key.contains(":") else key + ":normal"] = stored[key]
+		save.from_before_loop = not (parsed as Dictionary).has("route")
 		var route: Dictionary = parsed.get("route", {})
 		save.route_start = str(route.get("start", ""))
 		for id: Variant in route.get("kept", []):

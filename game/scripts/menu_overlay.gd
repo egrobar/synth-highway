@@ -38,11 +38,14 @@ func setup(title: String, items: Array[Dictionary], cancel: Callable, accent: Co
 	var card_box: StyleBoxFlat = Ui.card_style(false)
 	card_box.bg_color = Color(card_box.bg_color, 0.97)
 	card.add_theme_stylebox_override("panel", card_box)
-	var bottom: float = top + block + (74.0 if not note.is_empty() else 34.0)
+	# A note can run to two lines (the battle menu's says what each choice does).
+	var note_lines: int = note.count("\n") + 1 if not note.is_empty() else 0
+	var bottom: float = top + block + (74.0 + 30.0 * (note_lines - 1) if note_lines > 0 else 34.0)
 	Ui.anchor(card, 0.5, 0.5, 0.5, 0.5, -ROW_WIDTH * 0.5 - 40.0, top - 140.0, ROW_WIDTH * 0.5 + 40.0, bottom)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(card)
-	var heading := Ui.heading(title, 64, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	# A longer title ("CLOSE THE LOBBY?") steps down to stay on the card.
+	var heading := Ui.shrink_to_fit(Ui.heading(title, 64, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER), ROW_WIDTH + 40.0, 36)
 	Ui.anchor(heading, 0.0, 0.5, 1.0, 0.5, 0, top - 120.0, 0, top - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
 	add_child(heading)
 	for i: int in items.size():
@@ -51,7 +54,7 @@ func setup(title: String, items: Array[Dictionary], cancel: Callable, accent: Co
 		Ui.anchor(row, 0.5, 0.5, 0.5, 0.5, -ROW_WIDTH * 0.5, y, ROW_WIDTH * 0.5, y + ROW_HEIGHT)
 		row.mouse_filter = Control.MOUSE_FILTER_STOP
 		row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		var text := Ui.label(str(items[i]["text"]), 30, Ui.TEXT)
+		var text := Ui.shrink_to_fit(Ui.label(str(items[i]["text"]), 30, Ui.TEXT), ROW_WIDTH - 134.0, 20)
 		Ui.anchor(text, 0.0, 0.0, 1.0, 1.0, 24, 8, -110, -8)
 		row.add_child(text)
 		if items[i].has("key_text"):
@@ -66,7 +69,8 @@ func setup(title: String, items: Array[Dictionary], cancel: Callable, accent: Co
 		_rows.append(row)
 	if not note.is_empty():
 		var footer := Ui.label(note, 22, Ui.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-		Ui.anchor(footer, 0.0, 0.5, 1.0, 0.5, 0, top + block + 22.0, 0, top + block + 56.0, HORIZONTAL_ALIGNMENT_CENTER)
+		Ui.anchor(footer, 0.0, 0.5, 1.0, 0.5, 0, top + block + 22.0, 0, top + block + 26.0 + 30.0 * note_lines,
+			HORIZONTAL_ALIGNMENT_CENTER)
 		add_child(footer)
 	_refresh()
 	return self

@@ -36,10 +36,8 @@ var _my_gap: Label
 var _chart_path: String = ""
 var _level: String = "normal"
 var _clock: Callable
-## Battle items (BattleItems): the rivals' peers in panel order, left to right (1, 2, 3 send to them),
-## and whether you are holding an attack (their key badges light up).
+## The rivals' peers in panel order, left to right (an attack on Space picks one of them: random_target).
 var _order: Array[int] = []
-var aiming: bool = false
 
 
 ## The race's chart and the run's clock, for the rivals' roads. Before any refresh.
@@ -177,22 +175,6 @@ func _make_panel(x: float) -> Dictionary:
 	gas.anchor_bottom = 1.0
 	gas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gas_track.add_child(gas)
-	# The key that sends them an item (1, 2, 3 by panel, left to right): over the panel's top-left
-	# corner, lit while you hold an attack.
-	var key_chip := Panel.new()
-	var chip_box := StyleBoxFlat.new()
-	chip_box.bg_color = Color(0.03, 0.03, 0.06, 0.95)
-	chip_box.set_border_width_all(2)
-	chip_box.border_color = Ui.ACCENT
-	chip_box.set_corner_radius_all(6)
-	key_chip.add_theme_stylebox_override("panel", chip_box)
-	Ui.anchor(key_chip, 0.0, 0.0, 0.0, 0.0, -16, -12, 14, 18)
-	key_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var key_text := Ui.caption("", 18, Ui.ACCENT, HORIZONTAL_ALIGNMENT_CENTER)
-	key_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	Ui.anchor(key_text, 0.0, 0.0, 1.0, 1.0, 0, 0, 0, 0, HORIZONTAL_ALIGNMENT_CENTER)
-	key_chip.add_child(key_text)
-	root.add_child(key_chip)
 	# An item hitting them: its icon on their road, with the time it has left.
 	var badge := TextureRect.new()
 	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -210,7 +192,7 @@ func _make_panel(x: float) -> Dictionary:
 	status.visible = false
 	root.add_child(status)
 	return {"root": root, "keys": keys, "place": place, "name": name, "score": score, "gap": gap, "gas": gas,
-		"status": status, "at": -1, "x": x, "key_chip": key_chip, "key_text": key_text, "badge": badge,
+		"status": status, "at": -1, "x": x, "badge": badge,
 		"item": "", "item_left": 0.0}
 
 
@@ -247,16 +229,8 @@ func _update_panel(p: Dictionary, row: Dictionary, place: int, my_score: int, ta
 		view.advance(race_now, delta)
 	else:
 		view.freeze()
-	# Their key, and an item hitting them: its icon, and their road shaking, swaying or dark to match.
-	var slot: int = _order.find(int(row["peer"]))
-	_set_text(p["key_text"], str(slot + 1) if slot >= 0 and slot < 3 else "")
-	(p["key_chip"] as Control).visible = slot >= 0 and slot < 3 and state == Battle.STATE_DRIVING
-	# Holding an attack, the chips grow and pulse, so the eye goes from the item to the keys up here
-	# (the item slot lists the same keys and names: ItemSlot.set_targets).
-	var chip: Control = p["key_chip"]
-	chip.modulate.a = 1.0 if aiming else 0.45
-	chip.pivot_offset = chip.size * 0.5
-	chip.scale = Vector2.ONE * ((1.4 + 0.12 * sin(float(Time.get_ticks_msec()) / 1000.0 * 7.0)) if aiming else 1.0)
+	# An item hitting them: its icon, and their road shaking, swaying or dark to match. (Their panels
+	# lost the 1 2 3 key chips on 2026-12-08: items go on Space to a random rival, random_target().)
 	var badge: TextureRect = p["badge"]
 	var item: String = str(p["item"])
 	p["item_left"] = maxf(float(p["item_left"]) - delta, 0.0)
@@ -292,26 +266,14 @@ func _update_panel(p: Dictionary, row: Dictionary, place: int, my_score: int, ta
 			(child as CanvasItem).modulate.a = dim
 
 
-## The rival that key 1, 2 or 3 (`index` 0 to 2) sends to: their panel's, left to right, or the last
-## panel's when there are fewer rivals. 0 when that rival is out of the race.
-func target_peer(index: int) -> int:
-	if _order.is_empty():
-		return 0
-	var peer: int = _order[mini(index, _order.size() - 1)]
-	var entry: Dictionary = Battle.live.get(peer, {})
-	return peer if int(entry.get("state", Battle.STATE_LEFT)) == Battle.STATE_DRIVING else 0
-
-
-## What each item key sends to, for the item slot: [[key text, short name, still racing], ...] for
-## the panels left to right (at most three).
-func targets() -> Array:
-	var out: Array = []
-	for i: int in mini(_order.size(), 3):
-		var peer: int = _order[i]
-		var entry: Dictionary = Battle.live.get(peer, {})
-		out.append([str(i + 1), short_name(Battle.name_of(peer)),
-			int(entry.get("state", Battle.STATE_LEFT)) == Battle.STATE_DRIVING])
-	return out
+## A rival still driving, picked at random, for an attack sent on Space (2026-12-08: "random target").
+## 0 when nobody else is still racing.
+func random_target(rng: RandomNumberGenerator) -> int:
+	var driving: Array[int] = []
+	for peer: int in _order:
+		if int((Battle.live.get(peer, {}) as Dictionary).get("state", Battle.STATE_LEFT)) == Battle.STATE_DRIVING:
+			driving.append(peer)
+	return driving[rng.randi_range(0, driving.size() - 1)] if not driving.is_empty() else 0
 
 
 ## An item is hitting this rival: its icon on their panel for its time (a moment for one at once).

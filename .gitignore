@@ -45,3 +45,6 @@ sources/
 # WASD Engine releases (tools/web/make_web_project.py).
 .wasdengine/
 build/
+
+# Sing mode's vocal charts carry the songs' lyrics (tools/vocal/make_vocal_chart.py): kept local.
+game/data/vocals/

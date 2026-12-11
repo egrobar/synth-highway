@@ -143,6 +143,8 @@ static func hint_items(m: Dictionary, words: Dictionary = {}) -> Array:
 	else:
 		items = [["← →", "REGION"], ["↑ ↓", "SONG"], ["TAB", "DIFFICULTY"], ["P", "PRACTICE"], ["M", "MAP"],
 			[Ui.back_key(), "MENU"]]
+		if (m.get("song", {}) as Dictionary).get("singable", false):
+			items.insert(4, ["V", "SING"])
 		if (m.get("song", {}) as Dictionary).get("imported", false):
 			items.append(["X", "REMOVE"])
 	for item: Array in items:

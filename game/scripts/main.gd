@@ -46,6 +46,9 @@ extends Node
 ##   --screen=title|route|map|battle-join --shot=PATH [--region=<id>] [--song=<id>]   capture a screen and quit
 ##       (--shot-after=SECONDS: when, default 4)
 ##   --screen=mic [--mic-file=ABS.wav]   the microphone test (MicTestScreen; singing, step 1, 2026-12-10)
+##   --screen=sing --song=ID [--sing-bot=guide|silent] [--quit-after-sing] [--sing-from=S]   Sing mode on a
+##       song with a vocal chart (SingScreen; V on the route): the bot sings the guide vocal into the mic's
+##       bus, or nothing; --quit-after-sing quits at the results; --sing-from starts S seconds in
 ##   --import-file=PATH [--import-title=...] [--region=<id>]   run an import without the file picker
 ##   --unlock-all           open every region (as the Settings switch "Unlock every region" does)
 ##   --save=NAME            keep progress in user://NAME instead of the player's save.json (tests)
@@ -56,7 +59,7 @@ extends Node
 ##                          a bot plays the race. A WASD multiplayer test run does this on its own.
 ##   --battle-items=<id,id,...>   every item box lands on these in turn instead of a roll (tests)
 
-enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO, SPECTATE, MIC }
+enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO, SPECTATE, MIC, SING }
 
 const WebWindows = preload("res://scripts/web_windows.gd")
 
@@ -251,6 +254,12 @@ func _ready() -> void:
 	match str(_options.get("screen", "title")):
 		"mic":
 			_show_mic_test()
+		"sing":
+			var sing_song: Dictionary = SongLibrary.find(str(_options.get("song", "")))
+			if sing_song.is_empty():
+				_show_route("No such song: %s" % str(_options.get("song", "")))
+			else:
+				_show_sing(sing_song)
 		"route":
 			_show_route()
 		"map":
@@ -632,6 +641,26 @@ func _show_mic_test() -> void:
 	mic.mic_file = str(_options.get("mic-file", ""))
 	mic.closed.connect(_show_title)
 	_ui.add_child(mic)
+
+
+## Sing mode (SingScreen) on `song`, over its region's world; back goes to the route.
+func _show_sing(song: Dictionary) -> void:
+	_end_session()
+	_clear_ui()
+	_screen = Screen.SING
+	_show_world(str(song.get("theme", _regions[_region_index]["id"])))
+	_ambient.volume_db = -18.0
+	var sing := SingScreen.new()
+	sing.song = song
+	sing.difficulty = _difficulty
+	sing.world = _stage.world
+	sing.bot = str(_options.get("sing-bot", ""))
+	sing.quit_when_done = _options.has("quit-after-sing")
+	sing.start_at = float(_options.get("sing-from", 0.0))
+	sing.closed.connect(func() -> void:
+		_ambient.volume_db = -9.0
+		_show_route())
+	_ui.add_child(sing)
 
 
 func _title_model() -> Dictionary:
@@ -1171,6 +1200,10 @@ func _route_key(code: Key) -> void:
 		KEY_M:
 			_click()
 			_show_map(_show_route, _region_index)
+		KEY_V:
+			if not _songs.is_empty() and bool(_songs[_selected_index()].get("singable", false)):
+				_click()
+				_show_sing(_songs[_selected_index()])
 		KEY_ESCAPE:
 			_open_menu()
 

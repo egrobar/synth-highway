@@ -81,6 +81,8 @@ static func _add(songs: Array[Dictionary], path: String) -> void:
 		# levels the chart carries (Easy and Normal always; Hard and Expert where charted: "levels").
 		"ratings": _ratings_for(path, meta),
 		"levels": Chart.playable_levels(meta),
+		# Sing mode (VocalChart): a vocal chart and its stems are here for this song.
+		"singable": VocalChart.available(str(meta["id"])),
 	}
 	songs.append(entry)
 

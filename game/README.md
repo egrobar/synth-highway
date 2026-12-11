@@ -55,6 +55,29 @@ YOUR SONG (X twice moves it to the Trash).
 - Check it: `.venv-pipeline/bin/python tools/importer/test_import.py <work dir>` imports a sung MP3 and
   a MIDI file with known notes, and scores the charts.
 
+## Sing (first playable, 2026-12-10)
+
+Rock Band-style vocals: **V** on the route, on a song marked with the V hint, sings it instead of
+driving it. The band plays without the voice; the original voice is the guide (**G**: quiet, loud,
+off). Notes scroll in from the right on a pitch lane, lyrics below, and the arrow on the left is you,
+drawn in the octave nearest the note: **the octave never counts**, so sing where your voice sits. Each
+lyric line is rated as it ends (AWESOME, STRONG, GOOD, OK, MESSY); good lines in a row raise the
+multiplier. Spoken words count when you are heard at all. The difficulty (Tab on the route or the
+results) sets how close counts: about 2 semitones on Easy down to 0.6 on Expert.
+
+- **Use headphones** (or a headset mic). The pitch tracker holds up with the band 12 dB under the voice
+  and collapses at 6 dB; the speakers alone are louder than that.
+- **The mic:** `--screen=mic` is the mic test (a pitch readout, a scale to sing, the speakers-to-mic
+  time). It runs on desktop and in the browser (the page asks for the microphone). Not tried on a Mac yet:
+  macOS should ask once for microphone access, and an exported Mac build needs the microphone usage
+  description in its export preset.
+- **Making a song singable:** `tools/vocal/make_vocal_chart.py SONG_ID --stems DIR --lyrics
+  LYRICS.json` (or `--audio FILE` to separate it with Demucs here). The stems must share the timeline
+  of the song's own audio. It writes `data/vocals/SONG_ID.json` (notes from pyin on the vocal stem,
+  words from the lyrics aligned by `pipeline/align_lyrics.py`) and `assets/songs/SONG_ID/sing_backing.ogg`
+  and `sing_vocal.ogg`. **None of these are in git**: the charts carry the lyrics, the stems are audio.
+  Only SYSTEM.EXE (I MISS YOU) has one so far.
+
 ## How a run works
 
 - **Clock** (`scripts/song_clock.gd`): song time is read from audio playback
@@ -83,9 +106,14 @@ tools/godot.sh --headless -s res://tests/test_judge.gd                          
 tools/godot.sh --headless -s res://tests/bot_song.gd -- --song=county_line --difficulty=easy
 tools/godot.sh --always-on-top -s res://tests/preview.gd -- --theme=backroads --song=county_line --at=30 --out=/abs/frame.png
 tools/godot.sh --always-on-top -- --bot=perfect --muted --song=county_line              # real time, prints TIMING
+tools/godot.sh --headless -s res://tests/test_vocal_judge.gd                            # Sing's rules
+tools/godot.sh --headless -s res://tests/test_pitch_tracker.gd                          # the mic's pitch tracker
+tools/godot.sh --headless -- --screen=sing --song=system_exe_i_miss_you --sing-bot=guide --quit-after-sing
 ```
 
 Bots: `perfect`, `tapper` (hits every note but never holds), `sloppy`, `afk` (runs out of gas).
+Sing's bots: `--sing-bot=guide` routes the original voice into the mic's bus (it should rate high),
+`--sing-bot=silent` listens to nothing (it should score 0); both print `SING result ...`.
 On macOS a game window must be `--always-on-top` for screenshots, or it renders black.
 
 ## Making assets and regions

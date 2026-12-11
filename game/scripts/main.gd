@@ -44,6 +44,8 @@ extends Node
 ##   --muted                silence output (timing still runs on the real device)
 ##   --shots=DIR [--shot-at=SECONDS]   screenshots during a real-time bot run
 ##   --screen=title|route|map|battle-join --shot=PATH [--region=<id>] [--song=<id>]   capture a screen and quit
+##       (--shot-after=SECONDS: when, default 4)
+##   --screen=mic [--mic-file=ABS.wav]   the microphone test (MicTestScreen; singing, step 1, 2026-12-10)
 ##   --import-file=PATH [--import-title=...] [--region=<id>]   run an import without the file picker
 ##   --unlock-all           open every region (as the Settings switch "Unlock every region" does)
 ##   --save=NAME            keep progress in user://NAME instead of the player's save.json (tests)
@@ -54,7 +56,7 @@ extends Node
 ##                          a bot plays the race. A WASD multiplayer test run does this on its own.
 ##   --battle-items=<id,id,...>   every item box lands on these in turn instead of a roll (tests)
 
-enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO, SPECTATE }
+enum Screen { TITLE, ROUTE, IMPORT, CALIBRATE, PLAYING, RESULTS, SETTINGS, MAP, BATTLE, HOWTO, SPECTATE, MIC }
 
 const WebWindows = preload("res://scripts/web_windows.gd")
 
@@ -247,6 +249,8 @@ func _ready() -> void:
 		_show_battle()
 		return
 	match str(_options.get("screen", "title")):
+		"mic":
+			_show_mic_test()
 		"route":
 			_show_route()
 		"map":
@@ -348,7 +352,8 @@ func _process(delta: float) -> void:
 		_tick_calibration()
 	elif _screen == Screen.PLAYING and _options.has("shots"):
 		_take_due_shots()
-	if _options.has("shot") and not _options.has("import-file") and Time.get_ticks_msec() > 4000:
+	if _options.has("shot") and not _options.has("import-file") \
+			and Time.get_ticks_msec() > int(float(_options.get("shot-after", 4)) * 1000.0):
 		_save_shot(str(_options["shot"]))
 		get_tree().quit()
 
@@ -615,6 +620,18 @@ func _show_title() -> void:
 	_title.moved.connect(_click)
 	_ui.add_child(_title)
 	_title.present(_title_model())
+
+
+## The microphone test (MicTestScreen), over the region's world; back goes to the title.
+func _show_mic_test() -> void:
+	_end_session()
+	_clear_ui()
+	_screen = Screen.MIC
+	_show_world(_regions[_region_index]["id"])
+	var mic := MicTestScreen.new()
+	mic.mic_file = str(_options.get("mic-file", ""))
+	mic.closed.connect(_show_title)
+	_ui.add_child(mic)
 
 
 func _title_model() -> Dictionary:

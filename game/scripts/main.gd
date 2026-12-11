@@ -24,6 +24,12 @@ extends Node
 ## two songs in an open region opens the next one clockwise. Until they clear a song, the
 ## player can still move their start.
 ##
+## Singing (2026-12-11): V on the route (or in a battle's lobby) ticks singing on, a setting kept with
+## the others. A drive of a song with a vocal chart (VocalChart.available: SongLibrary's "singable") then
+## carries the vocal lane over the road and scores the microphone too (PlaySession, options "sing"),
+## alone or in a battle; the big button reads "ENTER DRIVE + SING". Sing mode alone (SingScreen, no
+## drive) is the --screen=sing check below.
+##
 ## Battles (the title's Battle card, B on the title or the route, the route's Battle button, or
 ## the Escape menu; scripts/battle/): up to four players race the same song at the same
 ## moment and the highest score wins. The battle screens (BattleScreen) host or join, show the lobby
@@ -49,6 +55,8 @@ extends Node
 ##   --screen=sing --song=ID [--sing-bot=guide|silent] [--quit-after-sing] [--sing-from=S]   Sing mode on a
 ##       song with a vocal chart (SingScreen; V on the route): the bot sings the guide vocal into the mic's
 ##       bus, or nothing; --quit-after-sing quits at the results; --sing-from starts S seconds in
+##   --sing [--sing-bot=guide|silent]   tick singing on for this run (a drive with --bot, or a battle's race):
+##       the bot sings the guide vocal into the microphone's bus, or nothing; prints "SING result ..."
 ##   --import-file=PATH [--import-title=...] [--region=<id>]   run an import without the file picker
 ##   --unlock-all           open every region (as the Settings switch "Unlock every region" does)
 ##   --save=NAME            keep progress in user://NAME instead of the player's save.json (tests)
@@ -987,7 +995,8 @@ func _route_model(message: String) -> Dictionary:
 		detail = {"title": song["title"], "upper": str(song["title"]).to_upper(), "bpm": int(round(float(song["bpm"]))),
 			"length": "%d:%02d" % [length / 60, length % 60], "number": selected + 1,
 			"best": str(_save.best_for(song["id"], _level_for(song)).get("grade", "")), "imported": song["source"] == "imported",
-			"remove_armed": _remove_armed_until > Time.get_ticks_msec(), "station": str(song.get("station", ""))}
+			"remove_armed": _remove_armed_until > Time.get_ticks_msec(), "station": str(song.get("station", "")),
+			"singable": bool(song.get("singable", false))}
 		cards = _difficulty_cards(song)
 		if _battle_pick:
 			# The level everyone races is the host's: show that one as chosen.
@@ -1002,6 +1011,7 @@ func _route_model(message: String) -> Dictionary:
 			"locked_text": _locked_text(_region_index)},
 		"rows": rows, "count": _songs.size(), "song": detail, "cards": cards,
 		"practice": {"on": practising, "text": ("%d%% speed" % int(round(PRACTICE_SPEEDS[_practice_step] * 100.0))) if practising else "off"},
+		"sing": {"on": _sing_on()},
 		"locked": not unlocked, "message": message,
 		# The battle button in the hints row (RouteSkin.BATTLE): into a battle, or while picking the
 		# battle's song, back to its lobby; and while picking, Enter puts the song in the draw.
@@ -1201,9 +1211,7 @@ func _route_key(code: Key) -> void:
 			_click()
 			_show_map(_show_route, _region_index)
 		KEY_V:
-			if not _songs.is_empty() and bool(_songs[_selected_index()].get("singable", false)):
-				_click()
-				_show_sing(_songs[_selected_index()])
+			_toggle_sing()
 		KEY_ESCAPE:
 			_open_menu()
 
@@ -1237,6 +1245,24 @@ func _close_menu() -> void:
 	if _menu:
 		_menu.queue_free()
 		_menu = null
+
+
+## Singing ticked on (V): kept with the settings. On a song without a vocal chart it still ticks, and says so.
+func _sing_on() -> bool:
+	return bool(Settings.value(_save.settings, "sing")) or _options.has("sing")
+
+
+func _toggle_sing() -> void:
+	_click()
+	_save.settings["sing"] = not bool(Settings.value(_save.settings, "sing"))
+	_save.write()
+	if _screen == Screen.BATTLE:
+		_present_battle()
+		return
+	var song: Dictionary = _songs[_selected_index()] if not _songs.is_empty() else {}
+	_show_route()
+	if bool(_save.settings["sing"]) and not song.is_empty() and not bool(song.get("singable", false)):
+		_show_toast("Singing is on. This song has no vocal chart yet, so it drives as usual.")
 
 
 func _step_practice() -> void:
@@ -1452,6 +1478,12 @@ func _start_run(song: Dictionary, battle: Dictionary = {}) -> void:
 		options["clock_raw"] = true
 	if _options.has("fast"):
 		options["manual"] = true
+	if _sing_on() and not _options.has("fast") and bool(song.get("singable", false)):
+		var vocal_chart: VocalChart = VocalChart.load_file(VocalChart.path_for(str(song["id"])))
+		if vocal_chart:
+			options["sing"] = vocal_chart
+			if _options.has("sing-bot"):
+				options["sing_bot"] = str(_options["sing-bot"])
 	if _battle_racing:
 		options["battle"] = true
 		# A practice battle (the host's P in the lobby): nobody runs out of gas, everyone at one speed.
@@ -1477,6 +1509,8 @@ func _start_run(song: Dictionary, battle: Dictionary = {}) -> void:
 		_race_zero_usec = int(battle["zero"])
 		_race_speed = float(options.get("speed", 1.0)) if options.get("practice", false) else 1.0
 		_rival_bar = RivalBar.new()
+		# Singing takes the sky, so the rivals go small down the right edge.
+		_rival_bar.side = _session.singing()
 		# Each rival's road plays this chart in step with this run's clock.
 		_rival_bar.race(str(song["path"]), str(battle["level"]), func() -> float: return _session.clock.now() if _session else 0.0)
 		# Under the run's own HUD layer, below the leave menu the run opens over it.
@@ -1610,6 +1644,18 @@ func _show_results(result: Dictionary, new_best: bool, opened_region: String) ->
 	var line_two := Ui.label(detail, 28, Ui.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	Ui.anchor(line_two, 0.0, 0.0, 1.0, 0.0, 0, 510, 0, 552, HORIZONTAL_ALIGNMENT_CENTER)
 	_ui.add_child(line_two)
+	# Singing, when it was on: its grade, how much was sung, and what it added to the score.
+	var sung: Dictionary = result.get("sing", {})
+	var sing_rows: int = 0
+	if not sung.is_empty():
+		var counts: Dictionary = sung["counts"]
+		var sing_text: String = "Sing %s     %d%% sung     +%d     Awesome %d   Strong %d   Good %d   OK %d   Messy %d" % [
+			str(sung["grade"]), roundi(100.0 * float(sung["share"])), int(sung["score"]), int(counts["AWESOME"]),
+			int(counts["STRONG"]), int(counts["GOOD"]), int(counts["OK"]), int(counts["MESSY"])]
+		var sing_line := Ui.label(sing_text, 28, VocalLane.GREEN, HORIZONTAL_ALIGNMENT_CENTER)
+		Ui.anchor(sing_line, 0.0, 0.0, 1.0, 0.0, 0, 556, 0, 594, HORIZONTAL_ALIGNMENT_CENTER)
+		_ui.add_child(sing_line)
+		sing_rows = 1
 	# What to work on: a steady habit of rushing or dragging, and the keys that slipped most.
 	var insights: Array[String] = []
 	if int(result.get("offsets_counted", 0)) >= 8:
@@ -1627,9 +1673,10 @@ func _show_results(result: Dictionary, new_best: bool, opened_region: String) ->
 		for entry: Array in trouble.slice(0, 3):
 			keys.append("%s ×%d" % [KeyMap.label_for(int(entry[0])), int(entry[1])])
 		insights.append("Slipped most on:   " + "     ".join(keys))
-	for i: int in insights.size():
+	for i: int in mini(insights.size(), 2 - sing_rows):
 		var insight := Ui.label(insights[i], 26, Ui.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-		Ui.anchor(insight, 0.0, 0.0, 1.0, 0.0, 0, 566 + i * 38, 0, 602 + i * 38, HORIZONTAL_ALIGNMENT_CENTER)
+		var row: int = i + sing_rows
+		Ui.anchor(insight, 0.0, 0.0, 1.0, 0.0, 0, 566 + row * 38, 0, 602 + row * 38, HORIZONTAL_ALIGNMENT_CENTER)
 		_ui.add_child(insight)
 	var news: Array[String] = []
 	if new_best:
@@ -1725,6 +1772,7 @@ func _battle_lobby_model() -> Dictionary:
 		"difficulty": Battle.difficulty, "is_host": Battle.is_host(),
 		"practice": {"on": practising, "text": ("%d%% speed" % int(round(Battle.practice_speed * 100.0))) if practising else "off"}, "can_draw": Battle.can_draw(), "draw_note": note,
 		"picked": not str((Battle.roster.get(Battle.me(), {}) as Dictionary).get("suggestion", "")).is_empty(),
+		"sing": _sing_on(),
 		"ping": Battle.ping_ms(), "message": _battle_message}
 
 
@@ -1792,6 +1840,8 @@ func _battle_key(code: Key) -> void:
 					if Battle.is_host():
 						_click()
 						_step_battle_practice()
+				KEY_V:
+					_toggle_sing()
 				KEY_ENTER, KEY_KP_ENTER:
 					if Battle.can_draw():
 						_click()
@@ -1831,6 +1881,8 @@ func _on_battle_action(action: String, arg: Variant) -> void:
 		"practice":
 			_click()
 			_step_battle_practice()
+		"sing":
+			_toggle_sing()
 		"suggest":
 			_battle_pick = true
 			_show_route()
@@ -2164,7 +2216,7 @@ func _on_item_blocked(from: int, to: int, _item: String) -> void:
 func _report_race(delta: float) -> void:
 	var judge: Judge = _session.judge
 	var progress: float = clampf(_session.clock.now() / maxf(_session.chart.last_note_end(), 0.001), 0.0, 1.0)
-	Battle.report(judge.score(), judge.combo, judge.fuel, judge.hits, judge.misses, progress, _battle_hit_lanes,
+	Battle.report(_session.total_score(), judge.combo, judge.fuel, judge.hits, judge.misses, progress, _battle_hit_lanes,
 		_battle_miss_lanes, judge.fuel <= 0.0, delta)
 	_battle_hit_lanes = 0
 	_battle_miss_lanes = 0

@@ -18,6 +18,8 @@ func _init() -> void:
 	test_a_little_late_still_counts()
 	test_phrase_waits_for_its_end()
 	test_multiplier_climbs_and_drops()
+	test_forgiveness_slides_with_level()
+	test_points_per_second()
 	test_real_chart()
 	print("%d checks, %d failures" % [_checks, _failures])
 	if _failures == 0:
@@ -163,6 +165,43 @@ func test_multiplier_climbs_and_drops() -> void:
 		t += STEP
 	check(multipliers.slice(0, 6) == [1, 2, 2, 3, 3, 4], "the multiplier climbs every two good phrases (%s)" % str(multipliers))
 	check(multipliers.size() >= 7 and multipliers[6] == 1, "and drops to 1 on a MESSY phrase")
+
+
+func test_forgiveness_slides_with_level() -> void:
+	var c: VocalChart = chart()
+	var factors: Array[float] = []
+	for level: String in ["easy", "normal", "hard", "expert"]:
+		var judge := VocalJudge.new(c, level)
+		factors.append(judge.forgive)
+		check(is_equal_approx(judge.tolerance, float(VocalJudge.TOLERANCE[level]) * judge.forgive),
+				"%s's tolerance is widened by its factor (%.3f)" % [level, judge.tolerance])
+		check(judge.need < VocalJudge.NEED and judge.early > VocalJudge.EARLY, "%s needs less time on pitch, allows more slack" % level)
+	check(is_equal_approx(factors[1], 1.15), "Normal is 15% more forgiving")
+	check(factors[0] > factors[1] and factors[1] > factors[2] and factors[2] > factors[3], "and it slides with the level (%s)" % str(factors))
+	# 1.4 semitones off: outside Normal's old 1.3, inside its forgiving 1.495.
+	var judge := VocalJudge.new(c, "normal")
+	sing(judge, perfect(c, 1.4))
+	check(c.phrases[0].rating == "AWESOME", "1.4 semitones off now counts on Normal (%s)" % c.phrases[0].rating)
+	# Singing just over half of each note, on pitch: enough on Normal (NEED 0.6 / 1.15 = 0.52).
+	var c2: VocalChart = chart()
+	var half := VocalJudge.new(c2, "normal")
+	sing(half, func(t: float) -> float:
+		var note: VocalChart.VNote = c2.note_at(t)
+		if note == null or note.talk or t > note.t + note.d * 0.56:
+			return -1.0
+		return float(note.p))
+	check(c2.phrases[2].notes[0].share > 0.99, "56%% of a long note on pitch fills it on Normal (%.2f)" % c2.phrases[2].notes[0].share)
+
+
+func test_points_per_second() -> void:
+	var c: VocalChart = chart()
+	var full := VocalJudge.new(c, "normal")
+	sing(full, perfect(c), 10.0, true)
+	var c2: VocalChart = chart()
+	var drive := VocalJudge.new(c2, "normal")
+	drive.points_per_second = VocalJudge.SCORE_PER_NOTE_SECOND / 5.0
+	sing(drive, perfect(c2), 10.0, true)
+	check(full.score > 0 and absi(drive.score * 5 - full.score) <= 5, "points_per_second scales the score (%d vs %d)" % [drive.score, full.score])
 
 
 func test_real_chart() -> void:

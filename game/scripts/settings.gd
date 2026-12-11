@@ -22,7 +22,7 @@ extends RefCounted
 ## speakers. ensure_buses() now only fills in a bus the layout lacks, for tests that run without it.
 
 const DEFAULTS := {"volume": 1.0, "music": 0.8, "effects": 0.8, "note_speed": 1, "letters": true, "motion": true,
-	"fullscreen": false, "graphics": true, "unlock_all": false}
+	"fullscreen": false, "graphics": true, "unlock_all": false, "sing": false}
 ## The keys that turn the overall volume down and up, everywhere (is_volume_key, volume_step).
 const VOLUME_DOWN_KEYS: Array[Key] = [KEY_MINUS, KEY_KP_SUBTRACT]
 const VOLUME_UP_KEYS: Array[Key] = [KEY_EQUAL, KEY_KP_ADD]

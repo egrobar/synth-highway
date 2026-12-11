@@ -55,15 +55,30 @@ YOUR SONG (X twice moves it to the Trash).
 - Check it: `.venv-pipeline/bin/python tools/importer/test_import.py <work dir>` imports a sung MP3 and
   a MIDI file with known notes, and scores the charts.
 
-## Sing (first playable, 2026-12-10)
+## Sing (playable, 2026-12-10; over the drive since 2026-12-11)
 
-Rock Band-style vocals: **V** on the route, on a song marked with the V hint, sings it instead of
-driving it. The band plays without the voice; the original voice is the guide (**G**: quiet, loud,
-off). Notes scroll in from the right on a pitch lane, lyrics below, and the arrow on the left is you,
-drawn in the octave nearest the note: **the octave never counts**, so sing where your voice sits. Each
-lyric line is rated as it ends (AWESOME, STRONG, GOOD, OK, MESSY); good lines in a row raise the
-multiplier. Spoken words count when you are heard at all. The difficulty (Tab on the route or the
-results) sets how close counts: about 2 semitones on Easy down to 0.6 on Expert.
+Rock Band-style vocals, **ticked on with V** on the route (the hints read `V SING ON`) or in a battle's
+lobby (each racer ticks their own). A drive of a song with a vocal chart then carries the vocal lane over
+the road's sky, its now line over the road's middle so the eye has less far to go (in a battle the
+rivals' panels go small down the right edge to make room), and the big button reads `ENTER DRIVE + SING`:
+you play the keys and sing at once. Songs without a chart drive as usual. Sung lines add to the run's
+score as they are rated (80 points a second of notes, times the line's share and the sing multiplier:
+a good singer adds about a quarter of a perfect Normal drive), in a race too; the results show the
+singing's grade on its own line. The drive's audio stays its own (the lead stem, the voice included,
+still answers your keys).
+
+On the lane, notes scroll in from the right, coloured by pitch, and the arrow on the now line is you,
+drawn in the octave nearest the note: **the octave never counts**, so sing where your voice sits. The
+lane's pitch range follows the notes in view, so each line fills it. The lyrics ride along the lane's
+bottom under their notes, and the word to sing pops out big in a pill as it arrives, a bar sweeping
+through it for as long as it is held.
+Each lyric line is rated as it ends (AWESOME, STRONG, GOOD, OK, MESSY); good lines in a row raise the
+sing multiplier. Spoken words count when you are heard at all. The drive's level sets how close counts:
+about 2.4 semitones on Easy down to 0.63 on Expert, each level's tolerance and timing slack widened by
+`VocalJudge.FORGIVE` (20% on Easy, 15% on Normal, 10% on Hard, 5% on Expert).
+
+Sing mode alone (no drive: the band without the voice, the original voice as a guide on **G**, the
+current lyric line and the next under the lane) is `--screen=sing --song=ID`.
 
 - **Use headphones** (or a headset mic). The pitch tracker holds up with the band 12 dB under the voice
   and collapses at 6 dB; the speakers alone are louder than that.
@@ -109,11 +124,13 @@ tools/godot.sh --always-on-top -- --bot=perfect --muted --song=county_line      
 tools/godot.sh --headless -s res://tests/test_vocal_judge.gd                            # Sing's rules
 tools/godot.sh --headless -s res://tests/test_pitch_tracker.gd                          # the mic's pitch tracker
 tools/godot.sh --headless -- --screen=sing --song=system_exe_i_miss_you --sing-bot=guide --quit-after-sing
+tools/godot.sh --headless -- --bot=perfect --song=system_exe_i_miss_you --sing --sing-bot=guide   # drive + sing
 ```
 
 Bots: `perfect`, `tapper` (hits every note but never holds), `sloppy`, `afk` (runs out of gas).
 Sing's bots: `--sing-bot=guide` routes the original voice into the mic's bus (it should rate high),
-`--sing-bot=silent` listens to nothing (it should score 0); both print `SING result ...`.
+`--sing-bot=silent` listens to nothing (it should score 0); both print `SING result ...`. `--sing` ticks
+singing on for one run (a drive with `--bot`, or a battle's race).
 On macOS a game window must be `--always-on-top` for screenshots, or it renders black.
 
 ## Making assets and regions

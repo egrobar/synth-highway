@@ -10,11 +10,18 @@ extends RefCounted
 ##
 ## update(t) rates every phrase that ended GRACE seconds before t: its notes' shares weighted by
 ## length give the phrase's share, and the share its rating (RATINGS). Rated phrases are queued for
-## the screen (take_rated). Points: SCORE_PER_NOTE_SECOND for each second of the phrase's notes, times
-## its share, times the multiplier, which climbs one step for every MULTIPLIER_EVERY phrases in a
-## row rated GOOD or better (to MULTIPLIER_MAX) and drops back to 1 on anything worse.
+## the screen (take_rated). Points: `points_per_second` (SCORE_PER_NOTE_SECOND unless the caller sets
+## it: a drive with singing on worth less, PlaySession.SING_POINTS) for each second of the phrase's
+## notes, times its share, times the multiplier, which climbs one step for every MULTIPLIER_EVERY
+## phrases in a row rated GOOD or better (to MULTIPLIER_MAX) and drops back to 1 on anything worse.
+##
+## FORGIVE (2026-12-11, Evan after the first sing: "lean 15% more forgiving for now. (or maybe that
+## slides with difficulty)"): each level's pitch tolerance and the EARLY / LATE slack are widened by
+## its factor and the time on pitch a note needs (NEED, NEED_TALK) shrunk by it: 15% on Normal,
+## sliding from 20% on Easy to 5% on Expert.
 
 const TOLERANCE := {"easy": 2.0, "normal": 1.3, "hard": 0.9, "expert": 0.6}
+const FORGIVE := {"easy": 1.2, "normal": 1.15, "hard": 1.1, "expert": 1.05}
 const EARLY := 0.1
 const LATE := 0.15
 const NEED := 0.6
@@ -30,6 +37,13 @@ const MULTIPLIER_MAX := 4
 var chart: VocalChart
 var level: String
 var tolerance: float
+## The level's FORGIVE factor, and what it makes of EARLY, LATE, NEED and NEED_TALK.
+var forgive: float = 1.0
+var early: float = EARLY
+var late: float = LATE
+var need: float = NEED
+var need_talk: float = NEED_TALK
+var points_per_second: float = SCORE_PER_NOTE_SECOND
 var score: int = 0
 var multiplier: int = 1
 var streak: int = 0
@@ -42,7 +56,12 @@ var _rated: Array[int] = []
 func _init(vocal_chart: VocalChart, difficulty: String = "normal") -> void:
 	chart = vocal_chart
 	level = difficulty if TOLERANCE.has(difficulty) else "normal"
-	tolerance = float(TOLERANCE[level])
+	forgive = float(FORGIVE[level])
+	tolerance = float(TOLERANCE[level]) * forgive
+	early = EARLY * forgive
+	late = LATE * forgive
+	need = NEED / forgive
+	need_talk = NEED_TALK / forgive
 	for rating: Array in RATINGS:
 		counts[rating[0]] = 0
 
@@ -124,19 +143,24 @@ func _note_for(t: float) -> VocalChart.VNote:
 	var best_gap: float = INF
 	for i: int in range(maxi(0, _next_phrase - 1), chart.phrases.size()):
 		var phrase: VocalChart.Phrase = chart.phrases[i]
-		if phrase.t - EARLY > t:
+		if phrase.t - early > t:
 			break
-		if phrase.e + LATE < t:
+		if phrase.e + late < t:
 			continue
 		for note: VocalChart.VNote in phrase.notes:
 			if t >= note.t and t <= note.end_time():
 				return note
 			var gap: float = note.t - t if t < note.t else t - note.end_time()
-			var allowed: float = EARLY if t < note.t else LATE
+			var allowed: float = early if t < note.t else late
 			if gap <= allowed and gap < best_gap:
 				best = note
 				best_gap = gap
 	return best
+
+
+## How much of `note` is sung so far, 0..1: its time on pitch over what it needs.
+func note_share(note: VocalChart.VNote) -> float:
+	return clampf(note.on_time / maxf((need_talk if note.talk else need) * note.d, 0.05), 0.0, 1.0)
 
 
 func _weight(note: VocalChart.VNote) -> float:
@@ -149,15 +173,14 @@ func _rate(index: int) -> void:
 	var got: float = 0.0
 	var seconds: float = 0.0
 	for note: VocalChart.VNote in phrase.notes:
-		var need: float = (NEED_TALK if note.talk else NEED) * note.d
-		note.share = clampf(note.on_time / maxf(need, 0.05), 0.0, 1.0)
+		note.share = note_share(note)
 		total += _weight(note)
 		got += _weight(note) * note.share
 		seconds += note.d
 	phrase.share = got / total if total > 0.0 else 0.0
 	phrase.rating = rating_for(phrase.share)
 	counts[phrase.rating] = int(counts[phrase.rating]) + 1
-	score += roundi(SCORE_PER_NOTE_SECOND * seconds * phrase.share * multiplier)
+	score += roundi(points_per_second * seconds * phrase.share * multiplier)
 	if phrase.rating in KEEPS_STREAK:
 		streak += 1
 		best_streak = maxi(best_streak, streak)

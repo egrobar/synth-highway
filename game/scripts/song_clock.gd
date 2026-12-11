@@ -40,6 +40,9 @@ var pad: float = 0.0
 ## Practice runs play slower: the stems' pitch scale. Song time then passes at this
 ## fraction of real time, so everything measured in real seconds is scaled by it.
 var speed: float = 1.0
+## More players that start, pause and stop with the stems, from the same position, in the same mix: a
+## drive with singing on, when a bot sings (PlaySession: the guide vocal into the microphone's bus).
+var followers: Array[AudioStreamPlayer] = []
 
 var _manual_now: float = 0.0
 var _backing: AudioStreamPlayer
@@ -170,6 +173,8 @@ func stop() -> void:
 	if not manual:
 		_backing.stop()
 		_lead.stop()
+		for player: AudioStreamPlayer in followers:
+			player.stop()
 	mode = Mode.STOPPED
 
 
@@ -191,6 +196,8 @@ func _start_audio(position: float) -> void:
 	AudioServer.lock()
 	_backing.play(from)
 	_lead.play(from)
+	for player: AudioStreamPlayer in followers:
+		player.play(from)
 	AudioServer.unlock()
 	mode = Mode.PLAYING
 
@@ -199,4 +206,6 @@ func _set_stream_paused(paused: bool) -> void:
 	AudioServer.lock()
 	_backing.stream_paused = paused
 	_lead.stream_paused = paused
+	for player: AudioStreamPlayer in followers:
+		player.stream_paused = paused
 	AudioServer.unlock()

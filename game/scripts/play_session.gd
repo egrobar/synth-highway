@@ -23,6 +23,17 @@ extends Node
 ## FALTER_COMBO or more broken, MISS_RUN misses in a row, the tank running low), recovering after
 ## it, and flow (a long combo held past full heat). This only reads the judge's results: it never
 ## touches timing or scoring.
+##
+## Singing (2026-12-11, Evan: "lets overlay it over the original game somehow. so you do both ... you
+## should have to tick this on. and single or battle"): with the option "sing" (the song's VocalChart,
+## main.gd passes it when the player ticked singing on and the song has one) the vocal lane (VocalLane)
+## lies over the road's sky, under the HUD's corners (in a battle, under the rivals and right of the
+## item slot), and VocalPart judges the microphone at the drive's level alongside the keys. Its points,
+## SING_POINTS a second of notes (a fifth of Sing mode's: a good singer adds about a quarter of a
+## perfect Normal drive), count in the run's score as they are earned, so a race's standings count
+## them too; the result keeps both ("drive_score", and "sing": VocalJudge.result()). The song's audio
+## stays the drive's own. "sing_bot": "guide" sings the guide vocal into the microphone's bus,
+## started with the stems (a check), "silent" sings nothing.
 
 signal finished(result: Dictionary)
 signal quit_to_menu
@@ -70,6 +81,7 @@ const READY_JITTER := 2.0
 const READY_SLACK_S := 0.01
 const READY_FAST_S := 0.05
 const READY_MAX_WAIT_S := 5.0
+const SING_POINTS := 80.0
 
 var chart: Chart
 var judge: Judge
@@ -158,6 +170,10 @@ var _faltering: bool = false
 ## Power note -> its chord (the notes struck together), and the chord's first note -> hits so far.
 var _chord_of: Dictionary = {}
 var _chord_hits: Dictionary = {}
+## Singing (options "sing"): the part being sung, its lane, and the bot's voice.
+var _vocal_part: VocalPart
+var _vocal_lane: VocalLane
+var _vocal_bot_voice: AudioStreamPlayer
 
 const HANDS_TEXT := "Hands on the home row:  A S D F      J K L ;"
 ## Under the pause and battle menus: − and + set the volume any time (main.gd), even mid-song.
@@ -209,6 +225,8 @@ func begin(song: Chart, highway: Highway, world: ThemeWorld, sfx: Dictionary, op
 	# Read before the HUD is built: a practice battle's tag sits elsewhere (_build_hud).
 	_battle = options.get("battle", false)
 	_build_hud()
+	if not clock.manual and options.get("sing") is VocalChart:
+		_start_singing(options["sing"], str(options.get("sing_bot", "")))
 	if not clock.manual:
 		_warm_glyphs()
 	if not _bot_name.is_empty():
@@ -265,6 +283,69 @@ func hud() -> CanvasLayer:
 	return _hud
 
 
+## The run's score: the keys', and the singing's when it is on.
+func total_score() -> int:
+	return judge.score() + (_vocal_part.judge.score if _vocal_part else 0)
+
+
+func singing() -> bool:
+	return _vocal_part != null
+
+
+func _start_singing(vocal_chart: VocalChart, bot: String) -> void:
+	_vocal_part = VocalPart.new().setup(vocal_chart, chart.difficulty, bot)
+	_vocal_part.speed = _speed
+	_vocal_part.judge.points_per_second = SING_POINTS
+	_vocal_part.rated.connect(_on_phrase_rated)
+	add_child(_vocal_part)
+	_vocal_lane = VocalLane.new()
+	_vocal_lane.part = _vocal_part
+	_vocal_lane.now_source = func() -> float: return clock.now() if clock else 0.0
+	_vocal_lane.compact = true
+	_vocal_lane.show_count = false
+	_vocal_lane.background_alpha = 0.74
+	_vocal_lane.strip_h = 64.0
+	_vocal_lane.word_size = 28
+	_vocal_lane.pop_scale = 1.75
+	# The now line over the road's middle rather than at the left edge (Evan, 2026-12-11: "its
+	# definitely hard to focus on both"), with three seconds of song ahead of it.
+	_vocal_lane.now_frac = 0.42
+	_vocal_lane.seconds_ahead = 3.0
+	_vocal_lane.fit = _sing_lane_rect
+	# Under the HUD's own labels and menus.
+	_hud.add_child(_vocal_lane)
+	_hud.move_child(_vocal_lane, 0)
+	# The judgement and the milestones flash under the lane rather than on it.
+	var below: float = _sing_lane_rect(Vector2(1600, 900)).end.y
+	Ui.anchor(_judgement, 0.5, 0.0, 0.5, 0.0, -300, below + 6.0, 300, below + 86.0, HORIZONTAL_ALIGNMENT_CENTER)
+	Ui.anchor(_milestone_label, 0.5, 0.0, 0.5, 0.0, -300, below + 84.0, 300, below + 144.0, HORIZONTAL_ALIGNMENT_CENTER)
+	if bot == "guide":
+		_vocal_bot_voice = AudioStreamPlayer.new()
+		if ResourceLoader.exists(vocal_chart.vocal_path):
+			_vocal_bot_voice.stream = load(vocal_chart.vocal_path)
+		_vocal_bot_voice.bus = MicInput.BUS
+		_vocal_bot_voice.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+		_vocal_bot_voice.pitch_scale = _speed
+		add_child(_vocal_bot_voice)
+		clock.followers.append(_vocal_bot_voice)
+
+
+## Where the vocal lane lies in a screen of `size`: across the sky under the score and combo, and in a
+## battle under your place (RivalBar's plate, to y 166) and right of the item slot (ItemSlot, x 32-216);
+## the rivals' panels step down the right edge under it while you sing (RivalBar.side).
+func _sing_lane_rect(size: Vector2) -> Rect2:
+	if _battle:
+		return Rect2(232.0, 172.0, size.x - 256.0, 172.0)
+	return Rect2(24.0, 142.0, size.x - 48.0, 176.0)
+
+
+func _on_phrase_rated(index: int) -> void:
+	var phrase: VocalChart.Phrase = _vocal_part.chart.phrases[index]
+	_vocal_lane.popup(phrase.rating)
+	if phrase.rating == "AWESOME" and not clock.manual:
+		_world.burst(0.5, "hold")
+
+
 ## Plays the whole song on the manual clock in one go. Used by the headless test.
 func run_to_end_headless() -> Dictionary:
 	var result: Dictionary = {}
@@ -297,10 +378,16 @@ func _process(delta: float) -> void:
 	if _counting_in:
 		_tick_count_in(delta)
 		_highway.update_view(clock.now(), delta, judge.is_holding())
+		if _vocal_part:
+			_vocal_part.drop_heard()
 		return
 	if _paused:
+		if _vocal_part:
+			_vocal_part.drop_heard()
 		return
 	if _getting_ready:
+		if _vocal_part:
+			_vocal_part.drop_heard()
 		_tick_ready()
 		_highway.update_view(clock.now(), delta, false)
 		return
@@ -415,6 +502,8 @@ func _step(delta: float) -> void:
 	var now: float = clock.now()
 	_run_bot(now)
 	judge.advance(now)
+	if _vocal_part:
+		_vocal_part.update(now)
 	_update_lead_gate(now, delta)
 	if now >= _first_note_time and now <= chart.last_note_end():
 		_lead_time_total += delta
@@ -833,6 +922,14 @@ func _finish(failed: bool) -> void:
 		_highway.set_key_pressed(int(_held_keys[source]), false)
 	_held_keys.clear()
 	_hud.visible = false
+	var sung: Dictionary = {}
+	if _vocal_part:
+		_vocal_part.finish()
+		sung = _vocal_part.judge.result()
+		var counts: Dictionary = sung["counts"]
+		print("SING result song=%s level=%s score=%d share=%.3f grade=%s awesome=%d strong=%d good=%d ok=%d messy=%d best_streak=%d" % [
+				chart.id, sung["level"], sung["score"], sung["share"], sung["grade"], counts["AWESOME"], counts["STRONG"],
+				counts["GOOD"], counts["OK"], counts["MESSY"], sung["best_streak"]])
 	_world.set_heat(0.0)
 	# The results screen sits over a calm world: whatever broke rights itself.
 	_world.set_flow(0.0)
@@ -851,7 +948,8 @@ func _finish(failed: bool) -> void:
 		"offsets_counted": sorted_offsets.size(), "trouble": trouble,
 		"lead_open_share": snappedf(_lead_time_open / maxf(_lead_time_total, 0.001), 0.001),
 		"song_id": chart.id, "title": chart.title, "failed": failed, "difficulty": chart.difficulty, "theme": chart.theme,
-		"score": judge.score(), "grade": "" if failed or _ended_early else judge.grade(), "accuracy": judge.accuracy(),
+		"score": total_score(), "drive_score": judge.score(), "sing": sung,
+		"grade": "" if failed or _ended_early else judge.grade(), "accuracy": judge.accuracy(),
 		"hits": judge.hits, "total": chart.notes.size(), "perfects": judge.perfects, "goods": judge.goods,
 		"misses": judge.misses, "wrong": judge.wrong_presses, "max_combo": judge.max_combo,
 		"holds_completed": judge.holds_completed, "holds_dropped": judge.holds_dropped, "holds_total": holds_total,
@@ -995,7 +1093,7 @@ func _flash_judgement(text: String, color: Color) -> void:
 
 
 func _update_hud(now: float) -> void:
-	_score_label.text = str(judge.score())
+	_score_label.text = str(total_score())
 	_combo_label.text = str(judge.combo)
 	_multiplier_label.text = "x%.1f" % judge.multiplier()
 	_fuel_bar.anchor_right = judge.fuel

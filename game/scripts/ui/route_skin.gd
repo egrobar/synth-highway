@@ -23,6 +23,8 @@ extends RefCounted
 ##             sharps, power (power chords), feel, selected, best}. A level the song has no chart for (Hard or Expert, on some charts) has
 ##             available false: draw it dimmed with a short "not charted yet", no level or counts.
 ##   practice  {on, text ("off" or "85% speed")}
+##   sing      {on}: singing ticked on (V); with a song whose "singable" is true (song.singable), the
+##             big button reads "+ SING" and the drive carries the vocal lane
 ##   locked    true when the region is not open yet (Enter Drive reads LOCKED)
 ##   message   a passing note to show (an import finished, a song removed), or ""
 ##   battle    {text ("BATTLE", or "BACK TO LOBBY" while picking a battle's song), key ("B")}:
@@ -143,8 +145,7 @@ static func hint_items(m: Dictionary, words: Dictionary = {}) -> Array:
 	else:
 		items = [["← →", "REGION"], ["↑ ↓", "SONG"], ["TAB", "DIFFICULTY"], ["P", "PRACTICE"], ["M", "MAP"],
 			[Ui.back_key(), "MENU"]]
-		if (m.get("song", {}) as Dictionary).get("singable", false):
-			items.insert(4, ["V", "SING"])
+		items.insert(4, ["V", "SING ON" if (m.get("sing", {}) as Dictionary).get("on", false) else "SING OFF"])
 		if (m.get("song", {}) as Dictionary).get("imported", false):
 			items.append(["X", "REMOVE"])
 	for item: Array in items:
@@ -201,7 +202,10 @@ static func drive_label(m: Dictionary) -> String:
 		return "LOCKED"
 	if not str(m.get("drive_text", "")).is_empty():
 		return str(m["drive_text"])
-	return "ENTER PRACTICE" if m["practice"]["on"] else "ENTER DRIVE"
+	var label: String = "ENTER PRACTICE" if m["practice"]["on"] else "ENTER DRIVE"
+	if (m.get("sing", {}) as Dictionary).get("on", false) and (m["song"] as Dictionary).get("singable", false):
+		label += " + SING"
+	return label
 
 
 # ---------------------------------------------------------------- text

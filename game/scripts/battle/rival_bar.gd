@@ -14,6 +14,9 @@ extends Control
 ## the gap to the one ahead. Names are cut to NAME_CHARS everywhere (short_name).
 ## Fed every frame by main.gd from Battle.standings(); it never touches the run. main.gd hands it the
 ## race's chart and clock (race()) so each rival's road plays the same song at the same moment.
+## With singing ticked on (side; Evan, 2026-12-11: "with singing mode on its ok for the dueling
+## opponent to be moved to small thing on right side ... its definitely hard to focus on both") the
+## vocal lane takes the sky, and the panels shrink to SIDE_SCALE and stack down the right edge under it.
 
 const PANEL_W := 300.0
 const PANEL_H := 156.0
@@ -27,6 +30,10 @@ const ORDINALS: Array[String] = ["1ST", "2ND", "3RD", "4TH"]
 ## A name longer than this is cut, with an ellipsis, on the panels and the line under your score alike.
 const NAME_CHARS := 12
 const LIT := Color(0.94, 0.96, 1.0)
+const SIDE_SCALE := 0.64
+const SIDE_TOP := 358.0
+const SIDE_RIGHT := 22.0
+const SIDE_GAP := 8.0
 const MISSED := Color(1.0, 0.36, 0.42)
 
 var _panels: Dictionary = {}
@@ -38,6 +45,8 @@ var _level: String = "normal"
 var _clock: Callable
 ## The rivals' peers in panel order, left to right (an attack on Space picks one of them: random_target).
 var _order: Array[int] = []
+## Singing is on: the panels go small down the right edge. Set before the bar is added.
+var side: bool = false
 
 
 ## The race's chart and the run's clock, for the rivals' roads. Before any refresh.
@@ -87,14 +96,23 @@ func refresh(delta: float) -> void:
 	for row: Dictionary in rivals:
 		_order.append(int(row["peer"]))
 	var count: int = rivals.size()
-	var span: float = count * PANEL_W + maxf(count - 1, 0) * GAP
 	for i: int in count:
 		var row: Dictionary = rivals[i]
 		var peer: int = int(row["peer"])
+		var slot: Vector2 = _slot(i, count)
 		if not _panels.has(peer):
-			_panels[peer] = _make_panel(-span * 0.5 + i * (PANEL_W + GAP))
+			_panels[peer] = _make_panel(slot)
 		var place: int = rows.find(row)
-		_update_panel(_panels[peer], row, place, int(my_row.get("score", 0)), -span * 0.5 + i * (PANEL_W + GAP), delta)
+		_update_panel(_panels[peer], row, place, int(my_row.get("score", 0)), slot, delta)
+
+
+## The i-th of `count` panels' top-left corner, from the anchor: the top centre in a row, or the right
+## edge in a column (side).
+func _slot(i: int, count: int) -> Vector2:
+	if side:
+		return Vector2(-SIDE_RIGHT - PANEL_W * SIDE_SCALE, SIDE_TOP + i * (PANEL_H * SIDE_SCALE + SIDE_GAP))
+	var span: float = count * PANEL_W + maxf(count - 1, 0) * GAP
+	return Vector2(-span * 0.5 + i * (PANEL_W + GAP), TOP)
 
 
 func _show_me(rows: Array, my_row: Dictionary, place: int) -> void:
@@ -119,7 +137,7 @@ func _show_me(rows: Array, my_row: Dictionary, place: int) -> void:
 	_set_text(_my_gap, gap_text)
 
 
-func _make_panel(x: float) -> Dictionary:
+func _make_panel(at: Vector2) -> Dictionary:
 	var root := Panel.new()
 	var box: StyleBoxFlat = Ui.card_style(false)
 	box.bg_color = Color(box.bg_color, 0.92)
@@ -128,7 +146,10 @@ func _make_panel(x: float) -> Dictionary:
 	box.shadow_size = 8
 	box.shadow_offset = Vector2(0, 2)
 	root.add_theme_stylebox_override("panel", box)
-	Ui.anchor(root, 0.5, 0.0, 0.5, 0.0, x, TOP, x + PANEL_W, TOP + PANEL_H)
+	var anchor_x: float = 1.0 if side else 0.5
+	Ui.anchor(root, anchor_x, 0.0, anchor_x, 0.0, at.x, at.y, at.x + PANEL_W, at.y + PANEL_H)
+	if side:
+		root.scale = Vector2.ONE * SIDE_SCALE
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 	# The place gets its own column (a 30 px "2ND" ran into the name in the first two-window test).
@@ -192,11 +213,11 @@ func _make_panel(x: float) -> Dictionary:
 	status.visible = false
 	root.add_child(status)
 	return {"root": root, "keys": keys, "place": place, "name": name, "score": score, "gap": gap, "gas": gas,
-		"status": status, "at": -1, "x": x, "badge": badge,
+		"status": status, "at": -1, "x": at.x, "y": at.y, "badge": badge,
 		"item": "", "item_left": 0.0}
 
 
-func _update_panel(p: Dictionary, row: Dictionary, place: int, my_score: int, target_x: float, delta: float) -> void:
+func _update_panel(p: Dictionary, row: Dictionary, place: int, my_score: int, target: Vector2, delta: float) -> void:
 	var entry: Dictionary = Battle.live.get(int(row["peer"]), {})
 	var state: int = int(row["state"])
 	_set_text(p["place"], ORDINALS[mini(place, 3)])
@@ -212,13 +233,16 @@ func _update_panel(p: Dictionary, row: Dictionary, place: int, my_score: int, ta
 	_set_text(p["gap"], ("+" if lead > 0 else ("−" if lead < 0 else "±")) + _short(absi(lead)))
 	(p["gap"] as Label).add_theme_color_override("font_color", Ui.WARM if lead > 0 else Color(Ui.TEXT, 0.82))
 	# Places change: the panel glides to its new slot instead of jumping.
-	var x: float = lerpf(float(p["x"]), target_x, clampf(delta / SLIDE * 3.0, 0.0, 1.0))
-	if absf(x - target_x) < 0.5:
-		x = target_x
-	p["x"] = x
+	var at: Vector2 = Vector2(float(p["x"]), float(p["y"])).lerp(target, clampf(delta / SLIDE * 3.0, 0.0, 1.0))
+	if at.distance_to(target) < 0.5:
+		at = target
+	p["x"] = at.x
+	p["y"] = at.y
 	var root: Panel = p["root"]
-	root.offset_left = x
-	root.offset_right = x + PANEL_W
+	root.offset_left = at.x
+	root.offset_right = at.x + PANEL_W
+	root.offset_top = at.y
+	root.offset_bottom = at.y + PANEL_H
 	# Their road: each new report lands its hits and misses, and it plays on with the race's clock.
 	var view: RivalHighway = p["keys"]
 	var race_now: float = float(_clock.call()) if _clock.is_valid() else 0.0

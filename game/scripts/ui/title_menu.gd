@@ -2,7 +2,7 @@ class_name TitleMenu
 extends Control
 ## The title screen's menu (main.gd, _show_title): the logo, the two ways to play as big cards
 ## side by side (Drive alone, or Battle friends), and a row of smaller buttons under them (How to
-## play, Settings, Quit). Built in the region's style (Ui) over the rolling world.
+## play, Settings, Quit, plus Free Mode). Built in the region's style (Ui) over the rolling world.
 ##
 ## Battle used to be one word in the title's hint line, and nothing past the title mentioned it
 ## (playtest, 2026-11-23: "way too hidden"), so it gets a card as big as Drive's.
@@ -14,7 +14,7 @@ extends Control
 ##   drive    {line, status}       the solo game in a line, and where the player is in it
 ##   battle   {line, status, new}  how a battle goes, how to reach one here; `new` shows a NEW tag
 ##   can_quit bool                 false in a browser (Ui.can_quit)
-## Actions it emits: "drive", "battle", "how", "settings", "quit".
+## Actions it emits: "drive", "free", "battle", "how", "settings", "quit".
 
 signal acted(action: String)
 ## The selection moved (main.gd plays the click).
@@ -66,7 +66,7 @@ func present(model: Dictionary) -> void:
 	_mode_card("drive", -CARD_W - CARD_GAP * 0.5, "DRIVE", str(drive.get("line", "")), str(drive.get("status", "")), "SPACE", false)
 	_mode_card("battle", CARD_GAP * 0.5, "BATTLE", str(battle.get("line", "")), str(battle.get("status", "")), "B",
 		bool(battle.get("new", false)))
-	var buttons: Array = [["how", "How to play", "H"], ["settings", "Settings", "S"]]
+	var buttons: Array = [["free", "Free Mode", "F"], ["how", "How to play", "H"], ["settings", "Settings", "S"]]
 	if bool(model.get("can_quit", false)):
 		buttons.append(["quit", "Quit", "Q"])
 	var total: float = CARD_W * 2.0 + CARD_GAP
@@ -237,7 +237,7 @@ func _small_button(id: String, x: float, width: float, title: String, key: Strin
 	_clickable(button, id)
 	add_child(button)
 	_small[id] = button
-	var text := Ui.label(title, 27, Ui.TEXT)
+	var text := Ui.shrink_to_fit(Ui.label(title, 27, Ui.TEXT), width - 104.0, 18)
 	text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	Ui.anchor(text, 0.0, 0.0, 1.0, 1.0, 24, 4, -80, -4)
 	button.add_child(text)

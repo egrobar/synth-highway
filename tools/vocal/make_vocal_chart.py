@@ -14,7 +14,10 @@ space-mmo/assets/radio/<station>/<title>.ogg).
 Notes: librosa pyin on the vocal stem (the tracker pipeline/refine_melody.py trusts), median
 smoothed, then cut into notes with hysteresis: a note holds its pitch until the voice sits more
 than SPLIT semitones away for SPLIT_FRAMES frames in a row, so vibrato stays one note and a step or
-a slide becomes new notes. Pitches are whole semitones, as on a Rock Band vocal lane.
+a slide becomes new notes. Pitches are whole semitones, as on a Rock Band vocal lane. Then octave
+slips are folded back (fold_octaves): a note the tracker heard an octave off, or bass bleeding into
+the vocal stem, moves by octaves to sit within FOLD semitones of its line (the game never scores the
+octave, so this only keeps the lane drawing the tune as sung).
 
 Lyrics (--lyrics, optional): the word-timed JSON that pipeline/align_lyrics.py writes (a list of
 lines, each a list of {"start", "end", "word"}). Each line is a phrase. A word goes on the first
@@ -196,6 +199,40 @@ def phrases_with_lyrics(notes, lines):
     return phrases, len(notes) - len(used)
 
 
+FOLD = 9
+
+
+def fold_octaves(phrases):
+    """A phrase whose middle sits more than FOLD semitones from the song's moves by octaves toward it,
+    then each of its notes more than FOLD from the phrase's middle does. Returns the notes moved."""
+    sung = [n["p"] for p in phrases for n in p["notes"] if not n.get("talk")]
+    if not sung:
+        return 0
+    song_mid = float(np.median(sung))
+    moved = 0
+    for phrase in phrases:
+        pitched = [n for n in phrase["notes"] if not n.get("talk")]
+        if not pitched:
+            continue
+        mid = float(np.median([n["p"] for n in pitched]))
+        shift = 0
+        while mid + shift - song_mid > FOLD:
+            shift -= 12
+        while song_mid - (mid + shift) > FOLD:
+            shift += 12
+        mid += shift
+        for n in pitched:
+            p = n["p"] + shift
+            while p - mid > FOLD:
+                p -= 12
+            while mid - p > FOLD:
+                p += 12
+            if p != n["p"]:
+                moved += 1
+            n["p"] = int(p)
+    return moved
+
+
 def phrases_without_lyrics(notes):
     phrases = []
     current = []
@@ -246,6 +283,7 @@ def main():
         phrases, dropped = phrases_with_lyrics(notes, lines)
     else:
         phrases, dropped = phrases_without_lyrics(notes), 0
+    folded = fold_octaves(phrases)
 
     sung = [n for p in phrases for n in p["notes"] if not n.get("talk")]
     talk = [n for p in phrases for n in p["notes"] if n.get("talk")]
@@ -268,8 +306,8 @@ def main():
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(chart, f, ensure_ascii=False, indent=1)
     print("chart: %s" % out)
-    print("  %d phrases, %d sung notes, %d spoken, %d pitched notes outside the words dropped; range %s-%s"
-          % (len(phrases), len(sung), len(talk), dropped,
+    print("  %d phrases, %d sung notes (%d folded by octaves), %d spoken, %d pitched notes outside the words dropped; "
+          "range %s-%s" % (len(phrases), len(sung), folded, len(talk), dropped,
              librosa.midi_to_note(chart["range"][0], unicode=False),
              librosa.midi_to_note(chart["range"][1], unicode=False)))
 

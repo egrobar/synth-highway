@@ -112,6 +112,8 @@ var _difficulty: String = "normal"
 var _current_song: Dictionary = {}
 var _remove_armed_until: int = 0
 var _practice_step: int = 0
+## A browser page that can't give the game the microphone (MicInput.blocked), so no singing here.
+var _mic_blocked: bool = MicInput.blocked()
 ## Free Mode opens the whole song library for this visit without changing campaign progress.
 var _free_mode: bool = false
 var _free_return_region: int = 0
@@ -1038,7 +1040,7 @@ func _route_model(message: String) -> Dictionary:
 			"locked_text": _locked_text(_region_index)},
 		"rows": rows, "count": _songs.size(), "song": detail, "cards": cards,
 		"practice": {"on": practising, "text": ("%d%% speed" % int(round(PRACTICE_SPEEDS[_practice_step] * 100.0))) if practising else "off"},
-		"sing": {"on": _sing_on()},
+		"sing": {"on": _sing_on(), "offered": not _mic_blocked},
 		"locked": not unlocked, "message": message,
 		# The battle button in the hints row (RouteSkin.BATTLE): into a battle, or while picking the
 		# battle's song, back to its lobby; and while picking, Enter puts the song in the draw.
@@ -1274,12 +1276,16 @@ func _close_menu() -> void:
 		_menu = null
 
 
-## Singing ticked on (V): kept with the settings. On a song without a vocal chart it still ticks, and says so.
+## Singing ticked on (V): kept with the settings. On a song without a vocal chart it still ticks, and says
+## so. Where the page keeps the microphone from the game (_mic_blocked) it is never on, and nothing on
+## screen mentions it (Evan, 2026-12-27: "just not show for that").
 func _sing_on() -> bool:
-	return bool(Settings.value(_save.settings, "sing")) or _options.has("sing")
+	return not _mic_blocked and (bool(Settings.value(_save.settings, "sing")) or _options.has("sing"))
 
 
 func _toggle_sing() -> void:
+	if _mic_blocked:
+		return
 	_click()
 	_save.settings["sing"] = not bool(Settings.value(_save.settings, "sing"))
 	_save.write()
@@ -1807,7 +1813,7 @@ func _battle_lobby_model() -> Dictionary:
 		"difficulty": Battle.difficulty, "is_host": Battle.is_host(),
 		"practice": {"on": practising, "text": ("%d%% speed" % int(round(Battle.practice_speed * 100.0))) if practising else "off"}, "can_draw": Battle.can_draw(), "draw_note": note,
 		"picked": not str((Battle.roster.get(Battle.me(), {}) as Dictionary).get("suggestion", "")).is_empty(),
-		"sing": _sing_on(),
+		"sing": _sing_on(), "sing_offered": not _mic_blocked,
 		"ping": Battle.ping_ms(), "message": _battle_message}
 
 

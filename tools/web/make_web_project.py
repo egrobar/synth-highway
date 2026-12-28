@@ -26,10 +26,11 @@ Then:  WASD Engine's wasd_release_game with project = <repo>/build/web_project, 
 """
 from __future__ import annotations
 
+import fnmatch
 import json
+import os
 import pathlib
 import shutil
-import subprocess
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -61,18 +62,42 @@ CREDIT_TOOLS = ("godot", "blender", "gimp", "supercollider")
 CREDIT_MODELS = ("Claude Opus 5.5", "Suno", "Demucs")
 
 
+# What the sync leaves alone on both sides, by path from the project: the copy's own caches and release
+# link, and every song's audio, which includes Sing mode's sing_*.ogg (too big to release, and not needed
+# to sing over a drive: VocalChart.available).
+KEEP_OUT = (".godot/*", ".wasdengine/*", "assets/songs/*/*.ogg", "assets/songs/*/*.wav", "assets/songs/*/*.import",
+            "assets/songs/.audio_pad", "assets/songs/.compression_level", "*.part")
+
+
+def files_to_sync(root: pathlib.Path) -> dict[str, pathlib.Path]:
+    found = {}
+    for folder, _, names in os.walk(root):
+        for name in names:
+            path = pathlib.Path(folder, name)
+            rel = path.relative_to(root).as_posix()
+            if not any(fnmatch.fnmatchcase(rel, pattern) for pattern in KEEP_OUT):
+                found[rel] = path
+    return found
+
+
 def sync() -> None:
     """game/ -> build/web_project/, except the song stems (encoded below) and their .import files
-    (the copy's own Godot writes those: a WAV song's stem is an .ogg here, with no source to copy)."""
+    (the copy's own Godot writes those: a WAV song's stem is an .ogg here, with no source to copy).
+    Done here rather than by rsync, which Windows lacks."""
     OUT.mkdir(parents=True, exist_ok=True)
-    excludes = ["/.godot/", "/.wasdengine/", "/assets/songs/*/*.ogg", "/assets/songs/*/*.wav",
-                "/assets/songs/*/*.import", "/assets/songs/.audio_pad", "/assets/songs/.compression_level", "*.part"]
-    args = ["rsync", "-a", "--delete"]
-    for pattern in excludes:
-        args += ["--exclude", pattern]
-    subprocess.run([*args, f"{GAME}/", f"{OUT}/"], check=True)
-    # rsync never deletes excluded files, so a song removed from game/ would keep its stems here.
-    keep = {p.name for p in (GAME / "assets/songs").iterdir() if p.is_dir()}
+    here, there = files_to_sync(GAME), files_to_sync(OUT)
+    for rel in there.keys() - here.keys():
+        there[rel].unlink()
+    for rel, src in here.items():
+        new, old = src.stat(), there[rel].stat() if rel in there else None
+        if old is None or old.st_size != new.st_size or abs(old.st_mtime - new.st_mtime) > 1:
+            dst = OUT / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    # The stems aren't synced, so a song removed from the game would keep its own here. Its chart tells:
+    # a computer can hold the web stems without the full-quality ones they were made from.
+    keep = {p.stem for p in (GAME / "data/songs").glob("*.json")}
+    (OUT / "assets/songs").mkdir(parents=True, exist_ok=True)
     for song in (OUT / "assets/songs").iterdir():
         if song.is_dir() and song.name not in keep:
             shutil.rmtree(song)
@@ -111,10 +136,10 @@ def point_charts_at_ogg() -> int:
     """The authored songs' charts name lead.wav / backing.wav; here those stems are .ogg."""
     changed = 0
     for path in (OUT / "data/songs").glob("*.json"):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         new = text.replace('/lead.wav"', '/lead.ogg"').replace('/backing.wav"', '/backing.ogg"')
         if new != text:
-            path.write_text(new)
+            path.write_text(new, encoding="utf-8")
             changed += 1
     return changed
 
@@ -123,10 +148,10 @@ def mark_charts_padded() -> int:
     """Every chart in the copy names its stems' silence (Chart.audio_pad), which the sync just reset."""
     changed = 0
     for path in (OUT / "data/songs").glob("*.json"):
-        chart = json.loads(path.read_text())
+        chart = json.loads(path.read_text(encoding="utf-8"))
         if chart.get("audio_pad") != AUDIO_PAD:
             chart["audio_pad"] = AUDIO_PAD
-            path.write_text(json.dumps(chart, separators=(",", ":")))
+            path.write_text(json.dumps(chart, separators=(",", ":")), encoding="utf-8")
             changed += 1
     return changed
 
@@ -136,7 +161,7 @@ def credit() -> list[str]:
     itself (its tools' calls, and the model a release names). The sync never touches .wasdengine/."""
     path = OUT / ".wasdengine/credits.json"
     try:
-        current = json.loads(path.read_text())
+        current = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         current = {}
     models = [m for m in current.get("models", []) if isinstance(m, dict)]

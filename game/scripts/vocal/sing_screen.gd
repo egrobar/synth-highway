@@ -82,6 +82,9 @@ func _begin() -> void:
 	if _chart == null:
 		_error = "No vocal chart for this song."
 		return
+	if not _chart.has_stems():
+		_error = "Sing mode's own audio for this song isn't in this copy of the game."
+		return
 	_part.reset(_chart, difficulty)
 	_backing = _player(_chart.backing_path, 0.0, Settings.BUS_STEMS)
 	_vocal = _player(_chart.vocal_path, float(GUIDE_LEVELS[guide_level][1]), Settings.BUS_STEMS)

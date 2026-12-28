@@ -25,6 +25,7 @@ extends Control
 ##              "slots": [{"empty", "name", "host", "me", "suggestion"}],
 ##              "difficulty", "practice": {"on": bool, "text"} (the host's P, for everyone),
 ##              "sing": bool (this racer's own V: singing over the race, on songs with a vocal chart),
+##              "sing_offered": bool (false: no button or hint for it, as a web page without the mic),
 ##              "is_host", "can_draw", "draw_note", "ping": int, "message"}
 ##   standings {"kind", "final": bool, "headline", "rows": [{"place", "name", "score", "detail", "me",
 ##              "dim"}], "is_host", "can_end" (the host, others still driving: X / End the song)}
@@ -360,8 +361,10 @@ func _draw_lobby(model: Dictionary) -> void:
 	Ui.shrink_to_fit(practice_text, 340.0, 16)
 	Ui.anchor(practice_text, 0.0, 0.0, 1.0, 1.0, 40, 8, -20, -8, HORIZONTAL_ALIGNMENT_CENTER)
 	practice_pill.add_child(practice_text)
-	var buttons: Array = [["S", "Change your song" if bool(model.get("picked", false)) else "Pick your song", "suggest"],
-		["V", "Singing: ON" if bool(model.get("sing", false)) else "Singing: off", "sing"]]
+	var buttons: Array = [["S", "Change your song" if bool(model.get("picked", false)) else "Pick your song", "suggest"]]
+	var sing_offered: bool = bool(model.get("sing_offered", true))
+	if sing_offered:
+		buttons.append(["V", "Singing: ON" if bool(model.get("sing", false)) else "Singing: off", "sing"])
 	if is_host:
 		# While it can't draw it says what it is waiting for, so the next step is on the button itself.
 		buttons.append(["ENTER", str(model.get("draw_text", "Draw a song and race")), "draw"])
@@ -396,8 +399,9 @@ func _draw_lobby(model: Dictionary) -> void:
 		var ping_label := Ui.caption("ping %d ms" % ping, 20, Ui.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 		Ui.anchor(ping_label, 1.0, 0.0, 1.0, 0.0, -260, 24, -30, 48, HORIZONTAL_ALIGNMENT_RIGHT)
 		_content.add_child(ping_label)
-	_hint(("S  pick your song        V  singing        TAB  difficulty        P  practice        ENTER  draw        C  copy code        ESC  close lobby") if is_host
-		else "S  pick your song        V  singing        C  copy code        ESC  leave lobby")
+	var sing_hint: String = "V  singing        " if sing_offered else ""
+	_hint(("S  pick your song        %sTAB  difficulty        P  practice        ENTER  draw        C  copy code        ESC  close lobby" if is_host
+		else "S  pick your song        %sC  copy code        ESC  leave lobby") % sing_hint)
 
 
 # ---------------------------------------------------------------- standings

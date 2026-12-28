@@ -91,7 +91,11 @@ current lyric line and the next under the lane) is `--screen=sing --song=ID`.
   of the song's own audio. It writes `data/vocals/SONG_ID.json` (notes from pyin on the vocal stem,
   words from the lyrics aligned by `pipeline/align_lyrics.py`) and `assets/songs/SONG_ID/sing_backing.ogg`
   and `sing_vocal.ogg`. **None of these are in git**: the charts carry the lyrics, the stems are audio.
-  Only SYSTEM.EXE (I MISS YOU) has one so far.
+  48 songs have one (2026-12-11). Singing over a drive needs only the chart; the two stems are for Sing
+  mode alone and the guide bot, and `tools/web/make_web_project.py` leaves them out of a release.
+- **On WASD Engine's web page there is no singing** (checked 2026-12-27): its player frame doesn't pass
+  the microphone on, so the game shows nothing of singing there and V does nothing (`MicInput.blocked`).
+  It appears by itself if WASD adds `microphone` to the frame's `allow` list.
 
 ## How a run works
 
@@ -123,6 +127,7 @@ tools/godot.sh --always-on-top -s res://tests/preview.gd -- --theme=backroads --
 tools/godot.sh --always-on-top -- --bot=perfect --muted --song=county_line              # real time, prints TIMING
 tools/godot.sh --headless -s res://tests/test_vocal_judge.gd                            # Sing's rules
 tools/godot.sh --headless -s res://tests/test_pitch_tracker.gd                          # the mic's pitch tracker
+tools/godot.sh --headless res://tests/test_sing_switch.tscn                             # the V switch, and every vocal chart
 tools/godot.sh --headless -- --screen=sing --song=system_exe_i_miss_you --sing-bot=guide --quit-after-sing
 tools/godot.sh --headless -- --bot=perfect --song=system_exe_i_miss_you --sing --sing-bot=guide   # drive + sing
 ```

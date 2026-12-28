@@ -120,6 +120,20 @@ func _process(_delta: float) -> void:
 		status = "Listening to %s." % _source
 
 
+## True in a browser page that can never have the microphone, whatever the player allows: the game sits in
+## another site's frame, and that page doesn't pass the microphone on (WASD Engine's player, checked
+## 2026-12-27: its frame allows autoplay, gamepad and so on, not "microphone"). Chrome and Edge say
+## outright; where the browser can't tell, a frame on another site is taken as blocked, the default.
+static func blocked() -> bool:
+	if not OS.has_feature("web") or not ClassDB.class_exists("JavaScriptBridge"):
+		return false
+	return bool(JavaScriptBridge.eval("""(function () {
+		var policy = document.permissionsPolicy || document.featurePolicy;
+		if (policy && policy.allowsFeature) return !policy.allowsFeature('microphone');
+		try { return window.top.location.origin !== window.location.origin; } catch (e) { return true; }
+	})()""", true))
+
+
 ## In a browser, what it says about the microphone permission: "granted", "denied", "prompt", or ""
 ## when it can't tell. Asked once a second; the answer lands in a page global a moment later.
 func _ask_browser_permission() -> void:

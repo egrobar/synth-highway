@@ -68,15 +68,16 @@ static func path_for(song_id: String) -> String:
 	return DIR + song_id + ".json"
 
 
-## True when the song has a vocal chart and its stems are there to play.
+## True when the song has a vocal chart. Singing over a drive needs nothing else, as the drive plays its
+## own stems; the chart's own two (backing_path, vocal_path) are for Sing mode alone and the guide bot,
+## and stay out of releases (tools/web/make_web_project.py), where they would not fit.
 static func available(song_id: String) -> bool:
-	var path: String = path_for(song_id)
-	if not FileAccess.file_exists(path):
-		return false
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not data is Dictionary:
-		return false
-	return ResourceLoader.exists(str(data.get("backing", ""))) and ResourceLoader.exists(str(data.get("vocal", "")))
+	return FileAccess.file_exists(path_for(song_id))
+
+
+## True when Sing mode's own two stems are here to play too.
+func has_stems() -> bool:
+	return ResourceLoader.exists(backing_path) and ResourceLoader.exists(vocal_path)
 
 
 static func load_file(path: String) -> VocalChart:

@@ -4,11 +4,12 @@ WASD Engine takes a release of at most 512 MB zipped (found 2026-11-12), and the
 build is ~940 MB, nearly all of it song audio: two stereo Ogg Vorbis stems a song at ~200 kbps
 (import_song.write_stem's compression 0.3), and the authored songs' stems as WAV. This copies
 game/ to build/web_project/ with every song stem re-encoded as Ogg Vorbis at compression LEVEL
-(~92 kbps a stem; the authored songs' WAVs too, with their charts pointed at the .ogg), which brings
-the web build to ~470 MB. game/ is untouched: the desktop game keeps its full-quality audio.
+(including the authored songs' WAVs, with their charts pointed at the .ogg), keeping the 92-song
+release within the size limit. game/ is untouched and keeps its full-quality audio.
 
 A re-run copies what changed in game/ and re-encodes only the stems whose source is newer than
-their web copy; the copy's own .godot import cache and .wasdengine folder are kept. Release from
+their web copy, or all stems when the padding or compression level changes; the copy's own
+.godot import cache and .wasdengine folder are kept. Release from
 build/web_project/ every time, never from game/ (game/ is too big to release).
 
 Every web stem also starts with AUDIO_PAD seconds of silence, and every chart in the copy says so
@@ -37,13 +38,15 @@ import soundfile as sf
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GAME = ROOT / "game"
 OUT = ROOT / "build/web_project"
-# libsndfile's Vorbis compression level: 0.3 (the game's) is about quality 7, 0.75 about quality 2.5.
-LEVEL = 0.75
+# libsndfile's Vorbis compression level: 0.3 (the game's) is about quality 7, 0.8 about quality 2.
+# The 92-song release needs this small reduction to stay below WASD's archive limit.
+LEVEL = 0.8
 STEMS = ("lead", "backing")
 # Silence before song time 0 in every web stem: PlaySession.LEAD_IN, so a drive's audio starts as its
 # lead-in does. Changing it re-encodes every stem (PAD_MARK).
 AUDIO_PAD = 3.0
 PAD_MARK = OUT / "assets/songs/.audio_pad"
+COMPRESSION_MARK = OUT / "assets/songs/.compression_level"
 WORKERS = 3  # this Mac runs one heavy job at a time; three encoders stay well under a GB
 
 # What the game's WASD Engine page credits. WASD Engine only records a tool when one of its own MCP tools
@@ -63,7 +66,7 @@ def sync() -> None:
     (the copy's own Godot writes those: a WAV song's stem is an .ogg here, with no source to copy)."""
     OUT.mkdir(parents=True, exist_ok=True)
     excludes = ["/.godot/", "/.wasdengine/", "/assets/songs/*/*.ogg", "/assets/songs/*/*.wav",
-                "/assets/songs/*/*.import", "/assets/songs/.audio_pad", "*.part"]
+                "/assets/songs/*/*.import", "/assets/songs/.audio_pad", "/assets/songs/.compression_level", "*.part"]
     args = ["rsync", "-a", "--delete"]
     for pattern in excludes:
         args += ["--exclude", pattern]
@@ -91,6 +94,7 @@ def encode(src: pathlib.Path, dst: pathlib.Path) -> str:
 
 def stale_stems() -> list[tuple[pathlib.Path, pathlib.Path]]:
     padded = PAD_MARK.exists() and PAD_MARK.read_text().strip() == str(AUDIO_PAD)
+    compressed = COMPRESSION_MARK.exists() and COMPRESSION_MARK.read_text().strip() == str(LEVEL)
     jobs = []
     for song in sorted(p for p in (GAME / "assets/songs").iterdir() if p.is_dir()):
         for stem in STEMS:
@@ -98,7 +102,7 @@ def stale_stems() -> list[tuple[pathlib.Path, pathlib.Path]]:
             if src is None:
                 continue
             dst = OUT / "assets/songs" / song.name / f"{stem}.ogg"
-            if not padded or not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+            if not padded or not compressed or not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
                 jobs.append((src, dst))
     return jobs
 
@@ -157,6 +161,7 @@ def main() -> None:
             print(f"  {i}/{len(jobs)} {name}", flush=True)
     PAD_MARK.parent.mkdir(parents=True, exist_ok=True)
     PAD_MARK.write_text(str(AUDIO_PAD))
+    COMPRESSION_MARK.write_text(str(LEVEL))
     charts = point_charts_at_ogg()
     padded = mark_charts_padded()
     print(f"{padded} charts marked with {AUDIO_PAD} s of leading silence")

@@ -2,7 +2,7 @@ extends Node
 ## Game flow: title → the route (regions and their songs on one screen) → drive →
 ## results; plus settings (which holds the timing check) and loading your own song.
 ## The selected region's world keeps rolling behind every screen. The title (TitleMenu) offers
-## Drive and Battle as two big cards, with How to play, Settings and Quit under them; How to play
+## Drive and Battle as two big cards, with Free Mode, How to play, Settings and Quit under them; How to play
 ## (the home-row guide) also shows before a new player's first drive.
 ##
 ## A song can be driven for a score or as a practice run (P on the route, or on
@@ -99,6 +99,9 @@ var _difficulty: String = "normal"
 var _current_song: Dictionary = {}
 var _remove_armed_until: int = 0
 var _practice_step: int = 0
+## Free Mode opens the whole song library for this visit without changing campaign progress.
+var _free_mode: bool = false
+var _free_return_region: int = 0
 var _last_result: Dictionary = {}
 var _settings_row: int = 0
 ## Where Escape leads from settings and from the timing check: the screen they were opened from.
@@ -403,6 +406,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			match code:
 				KEY_SPACE:
 					_on_title_action("drive")
+				KEY_F:
+					_on_title_action("free")
 				KEY_B:
 					_on_title_action("battle")
 				KEY_H:
@@ -489,11 +494,11 @@ func _end_session() -> void:
 		_session = null
 
 
-## Every region and song open for single player: --unlock-all, or the Settings switch (2026-12-08,
+## Every region and song open for single player: Free Mode, --unlock-all, or the Settings switch (2026-12-08,
 ## Evan: "add a setting to unlock all. in single player"). Progress is still kept underneath, so
 ## turning it off again goes back to the loop as the player left it.
 func _unlock_all() -> bool:
-	return _options.has("unlock-all") or bool(Settings.value(_save.settings, "unlock_all"))
+	return _free_mode or _options.has("unlock-all") or bool(Settings.value(_save.settings, "unlock_all"))
 
 
 func _region_unlocked(index: int) -> bool:
@@ -601,10 +606,11 @@ func _on_click(control: Control, action: Callable) -> void:
 
 # ---------------------------------------------------------------- title
 
-## The title: Drive and Battle side by side as big cards, with How to play, Settings and Quit
+## The title: Drive and Battle side by side as big cards, with Free Mode, How to play, Settings and Quit
 ## under them (TitleMenu). The home-row guide that used to fill the title is How to play's now,
 ## and a new player sees it before their first drive.
 func _show_title() -> void:
+	_leave_free_mode()
 	_end_session()
 	_clear_ui()
 	_screen = Screen.TITLE
@@ -644,6 +650,8 @@ func _on_title_action(action: String) -> void:
 	match action:
 		"drive":
 			_drive_from_title(true)
+		"free":
+			_free_from_title()
 		"battle":
 			_open_battle(_show_title)
 		"how":
@@ -657,6 +665,7 @@ func _on_title_action(action: String) -> void:
 ## Drive on the title: the song select, or for a player who has not picked a start yet, How to
 ## play (when `teach`) and then the loop map.
 func _drive_from_title(teach: bool) -> void:
+	_leave_free_mode()
 	if _start_index() < 0 and not _unlock_all():
 		if teach:
 			_show_how_to_play()
@@ -664,6 +673,21 @@ func _drive_from_title(teach: bool) -> void:
 			_show_map(_show_title)
 	else:
 		_show_route()
+
+
+## Free Mode goes straight to song selection, including on a brand-new save.
+func _free_from_title() -> void:
+	if not _free_mode:
+		_free_return_region = _region_index
+	_free_mode = true
+	_show_route()
+
+
+## Returning to Drive restores its selected region, so a free visit cannot strand it on a locked road.
+func _leave_free_mode() -> void:
+	if _free_mode:
+		_region_index = _free_return_region
+	_free_mode = false
 
 
 ## How to play: what the notes are, the home row with each finger's colour, and gas. A new player
@@ -828,7 +852,8 @@ func _map_model() -> Dictionary:
 			"open": start < 0 or open[i] or _unlock_all(),
 			"needs": RouteLoop.clears_needed(i, count, start, clears, kept),
 			"prev_name": _regions[(i - 1 + count) % count]["name"], "start": i == start})
-	return {"regions": stops, "focus": _region_index, "picking": _can_pick_start(), "chosen": start >= 0}
+	return {"regions": stops, "focus": _region_index, "picking": _can_pick_start(), "chosen": start >= 0,
+		"free_mode": _free_mode}
 
 
 ## A start can be picked, or moved, until the player clears a song.
@@ -910,6 +935,8 @@ func _route_skin(region_id: String) -> RouteSkin:
 
 ## Everything the skin draws (the model is documented in RouteSkin).
 func _route_model(message: String) -> Dictionary:
+	if _free_mode and not _battle_pick and message.is_empty():
+		message = "FREE MODE · Every road open · Scores not saved"
 	var region: Dictionary = _regions[_region_index]
 	var unlocked: bool = _region_unlocked(_region_index)
 	var tabs: Array = []
@@ -1474,8 +1501,7 @@ func _on_run_finished(result: Dictionary) -> void:
 	var open_before: Array[bool] = _open_regions()
 	var new_best: bool = false
 	_last_result = result
-	if not _options.has("bot") and not result.get("practice", false):
-		new_best = _save.record(result)
+	new_best = _record_solo_result(result)
 	_stage.world.set_target_speed(0.0 if result["failed"] else 0.6)
 	_ambient.volume_db = -9.0
 	var opened_region: String = _newly_opened(open_before)
@@ -1490,6 +1516,13 @@ func _on_run_finished(result: Dictionary) -> void:
 			await get_tree().create_timer(1.0).timeout
 			_save_shot(str(_options["shots"]).path_join("results.png"))
 		get_tree().quit()
+
+
+## Free Mode keeps normal scoring and fuel, but its clears do not change the campaign.
+func _record_solo_result(result: Dictionary) -> bool:
+	if _free_mode or _options.has("bot") or result.get("practice", false):
+		return false
+	return _save.record(result)
 
 
 ## The name of the region this run opened, or "".
@@ -1540,6 +1573,8 @@ func _show_results(result: Dictionary, new_best: bool, opened_region: String) ->
 	var level_text: String = str(result.get("difficulty", "normal")).to_upper()
 	if practice:
 		level_text += "   ·   PRACTICE AT %d%% SPEED, NOT SAVED" % int(round(float(result.get("speed", 1.0)) * 100.0))
+	elif _free_mode:
+		level_text += "   ·   FREE MODE, NOT SAVED"
 	elif failed:
 		level_text += "   ·   HOW FAR YOU GOT"
 	var level := Ui.label(level_text, 26, Ui.WARM if practice else Ui.MUTED, HORIZONTAL_ALIGNMENT_CENTER)

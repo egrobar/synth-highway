@@ -23,6 +23,7 @@ extends Control
 ##   focus    the focused stop
 ##   picking  true while a start can be picked (none yet, or nothing cleared since)
 ##   chosen   true once a start is picked
+##   free_mode true for unrestricted selection without campaign progression
 
 signal acted(action: String, arg: Variant)
 
@@ -391,10 +392,12 @@ func _draw_centre(regions: Array) -> void:
 
 
 func _draw_header() -> void:
+	var free: bool = bool(model.get("free_mode", false))
 	var picking: bool = bool(model.get("picking", false))
 	var chosen: bool = bool(model.get("chosen", false))
 	RouteSkin.text(self, Rect2(48, 30, 520, 16), "SYNTH HIGHWAY  //  ROUTE CHART", RouteSkin.font("JetBrains Mono", 600, 3.0), 11, MUTED)
-	RouteSkin.text(self, Rect2(46, 46, 520, 56), "PICK YOUR ON-RAMP" if picking and not chosen else "THE LOOP",
+	var heading: String = "FREE MODE" if free else ("PICK YOUR ON-RAMP" if picking and not chosen else "THE LOOP")
+	RouteSkin.text(self, Rect2(46, 46, 520, 56), heading,
 		RouteSkin.font("Anton"), 44, INK)
 	var x: float = 48.0
 	for id: String in ["backroads", "neon", "coast", "mesa", "aurora"]:
@@ -403,7 +406,10 @@ func _draw_header() -> void:
 	var body: Font = RouteSkin.font("Space Grotesk", 500)
 	var first: String = "Five roads on one loop, driven clockwise."
 	var second: String = "Clear 2 songs on a road to open the next one."
-	if picking and chosen:
+	if free:
+		first = "Every road and song is open."
+		second = "Choose any road. Scores are not saved."
+	elif picking and chosen:
 		first = "Your flag marks your start. Until you clear"
 		second = "a song, you can move it to any road."
 	elif picking:
@@ -413,6 +419,10 @@ func _draw_header() -> void:
 	# The legend, top right: what the diamonds and the lit road mean.
 	var mono: Font = RouteSkin.font("JetBrains Mono", 600, 1.5)
 	var right: float = 1232.0
+	if free:
+		RouteSkin.text(self, Rect2(right - 300, 34, 300, 16), "ALL FIVE ROADS ARE OPEN", mono, 11, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+		RouteSkin.text(self, Rect2(right - 300, 54, 300, 16), "CHOOSE ANY SONG", mono, 11, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+		return
 	RouteSkin.text(self, Rect2(right - 300, 34, 300, 16), "EACH CLEAR LIGHTS A DIAMOND", mono, 11, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 	RouteSkin.text(self, Rect2(right - 300, 54, 300, 16), "TWO OPEN THE NEXT ROAD", mono, 11, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 	var lead: float = right - RouteSkin.text_width("EACH CLEAR LIGHTS A DIAMOND", mono, 11) - 26.0

@@ -37,6 +37,8 @@ const LEVELS: Array[String] = ["easy", "normal", "hard", "expert"]
 
 var _content: Control
 var _input: LineEdit
+## Which box it is: "code", "address", or "" for none.
+var _input_kind: String = ""
 var _reveal: Control
 ## The lobby's code (or address) as shown, for Copy; its button's label, and until when it reads
 ## "Copied" (the lobby redraws on every ping change, so the state outlives one drawing).
@@ -76,7 +78,9 @@ func _ready() -> void:
 
 func present(model: Dictionary) -> void:
 	# What the player had typed in the code box survives a redraw (a sign-in finishing, a message).
-	var typed: String = _input.text if _input else ""
+	# A code doesn't carry over to the address box, nor an address to the code's.
+	var typed: String = _input.text if _input and _input_kind == str(model.get("input", "")) else ""
+	_input_kind = str(model.get("input", ""))
 	if _content:
 		_content.queue_free()
 	_input = null
@@ -195,26 +199,30 @@ func _draw_connect(model: Dictionary) -> void:
 	_title("BATTLE", "Race up to three friends through the same song, at the same moment. Highest score wins.")
 	_steps(270.0)
 	var online: bool = bool(model.get("online", false))
+	var lan: bool = bool(model.get("lan", false))
 	var rows: Array = []
 	if online:
 		rows.append(["H", "Host a battle", "Friends join with your lobby code. Everyone signs in with WASD Engine.", "host"])
 		rows.append(["J", "Join a battle", "Type the six-letter code the host shares.", "join"])
-	elif bool(model.get("lan", false)):
-		rows.append(["H", "Host on this network", "Friends on the same Wi-Fi join with your address.", "host"])
-		rows.append(["J", "Join by address", "Type the address on the host's screen.", "join"])
+	if lan:
+		# The installed game has both (2026-12-28): online on the left, the same network on the right.
+		rows.append(["N" if online else "H", "Host on this network", "Friends on the same Wi-Fi join with your address.", "host_lan"])
+		rows.append(["A" if online else "J", "Join by address", "Type the address on the host's screen.", "join_lan"])
+	var card_w: float = 840.0 if rows.size() <= 2 else 720.0
 	for i: int in rows.size():
-		var top: float = 372.0 + i * 118.0
+		var top: float = 372.0 + (i % 2) * 118.0
+		var left: float = -card_w * 0.5 if rows.size() <= 2 else (-card_w - 12.0 if i < 2 else 12.0)
 		var card := Ui.card(false)
-		Ui.anchor(card, 0.5, 0.0, 0.5, 0.0, -420, top, 420, top + 100)
+		Ui.anchor(card, 0.5, 0.0, 0.5, 0.0, left, top, left + card_w, top + 100)
 		_clickable(card, str(rows[i][3]))
 		_content.add_child(card)
 		var key := Ui.heading(str(rows[i][0]), 46, Ui.ACCENT, HORIZONTAL_ALIGNMENT_CENTER)
 		Ui.anchor(key, 0.0, 0.0, 0.0, 1.0, 10, 14, 90, -14, HORIZONTAL_ALIGNMENT_CENTER)
 		card.add_child(key)
-		var name := Ui.shrink_to_fit(Ui.label(str(rows[i][1]), 32, Ui.TEXT), 720.0)
+		var name := Ui.shrink_to_fit(Ui.label(str(rows[i][1]), 32, Ui.TEXT), card_w - 120.0)
 		Ui.anchor(name, 0.0, 0.0, 1.0, 0.0, 100, 12, -20, 52)
 		card.add_child(name)
-		var note := Ui.shrink_to_fit(Ui.label(str(rows[i][2]), 21, Ui.MUTED), 720.0, 15)
+		var note := Ui.shrink_to_fit(Ui.label(str(rows[i][2]), 21, Ui.MUTED), card_w - 120.0, 15)
 		Ui.anchor(note, 0.0, 0.0, 1.0, 0.0, 100, 54, -20, 84)
 		card.add_child(note)
 	if rows.is_empty():
@@ -251,7 +259,13 @@ func _draw_connect(model: Dictionary) -> void:
 	var message: String = str(model.get("message", ""))
 	if not message.is_empty():
 		_line(message, 728.0, 26, Ui.WARM)
-	_hint("H  host        J  join        ESC  back" if not rows.is_empty() else "ESC  back")
+	var library_note: String = str(model.get("library_note", ""))
+	if not library_note.is_empty():
+		_line(library_note, 780.0, 26, Ui.TEXT)
+	var keys: String = "H  host        J  join        "
+	if online and lan:
+		keys = "H  host online        J  join online        N  host on this network        A  join by address        "
+	_hint((keys if not rows.is_empty() else "") + "ESC  back")
 
 
 # ---------------------------------------------------------------- lobby

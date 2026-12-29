@@ -930,6 +930,7 @@ func _finish(failed: bool) -> void:
 		print("SING result song=%s level=%s score=%d share=%.3f grade=%s awesome=%d strong=%d good=%d ok=%d messy=%d best_streak=%d" % [
 				chart.id, sung["level"], sung["score"], sung["share"], sung["grade"], counts["AWESOME"], counts["STRONG"],
 				counts["GOOD"], counts["OK"], counts["MESSY"], sung["best_streak"]])
+		print(_vocal_part.mic_report())
 	_world.set_heat(0.0)
 	# The results screen sits over a calm world: whatever broke rights itself.
 	_world.set_flow(0.0)

@@ -15,6 +15,9 @@ extends Node
 const BUS := "Mic"
 ## Seconds of mic audio the capture holds between drains: a hitch shorter than this loses nothing.
 const CAPTURE_SECONDS := 0.5
+## This long of nothing but exact zeros is a dead microphone (silent()): muted, switched off, or refused.
+## A live one always hears a little of the room, even through a headset's noise gate.
+const SILENT_SECONDS := 3.0
 
 var tracker: PitchTracker
 ## What the mic is doing, in plain words, for the test screen.
@@ -28,6 +31,8 @@ var _capture: AudioEffectCapture
 var _source: String = "the microphone"
 ## When a frame that was not digital silence last arrived (0: never).
 var _last_sound_usec: int = 0
+## Frames of digital silence since then.
+var _zero_frames: int = 0
 ## The browser's microphone permission (_ask_browser_permission); "" on desktop.
 var _permission: String = ""
 var _started_usec: int = 0
@@ -61,6 +66,7 @@ func listen_to_bus(source: String) -> void:
 	listening = true
 	_total_frames = 0
 	_last_sound_usec = 0
+	_zero_frames = 0
 	_started_usec = Time.get_ticks_usec()
 	_second_start_usec = _started_usec
 	status = "Waiting for %s..." % _source
@@ -92,15 +98,7 @@ func _process(_delta: float) -> void:
 		return
 	var available: int = _capture.get_frames_available()
 	if available > 0:
-		var frames: PackedVector2Array = _capture.get_buffer(available)
-		tracker.push(frames)
-		_frames_this_second += available
-		_total_frames += available
-		# A refused or missing microphone still plays: Godot hands over exact zeros.
-		for f: Vector2 in frames:
-			if f.x != 0.0 or f.y != 0.0:
-				_last_sound_usec = Time.get_ticks_usec()
-				break
+		take(_capture.get_buffer(available))
 	var now: int = Time.get_ticks_usec()
 	if now - _second_start_usec >= 1000000:
 		frames_per_second = _frames_this_second
@@ -118,6 +116,34 @@ func _process(_delta: float) -> void:
 		status = "Only silence from %s for %d s: muted?" % [_source, (now - _last_sound_usec) / 1000000]
 	else:
 		status = "Listening to %s." % _source
+
+
+## Hears `frames`, as the capture hands them over.
+func take(frames: PackedVector2Array) -> void:
+	tracker.push(frames)
+	_frames_this_second += frames.size()
+	_total_frames += frames.size()
+	# A muted, refused or missing microphone still plays: Godot hands over exact zeros.
+	for f: Vector2 in frames:
+		if f.x != 0.0 or f.y != 0.0:
+			_last_sound_usec = Time.get_ticks_usec()
+			_zero_frames = 0
+			return
+	_zero_frames += frames.size()
+
+
+## True when the microphone is sending nothing at all (SILENT_SECONDS).
+func silent() -> bool:
+	if not listening:
+		return true
+	if _total_frames == 0:
+		return Time.get_ticks_usec() - _started_usec > int(SILENT_SECONDS * 1e6)
+	return _zero_frames >= int(SILENT_SECONDS * tracker.input_rate)
+
+
+## True once the microphone has sent any sound at all since it started.
+func ever_heard() -> bool:
+	return _last_sound_usec > 0
 
 
 ## True in a browser page that can never have the microphone, whatever the player allows: the game sits in

@@ -18,6 +18,10 @@ signal rated(index: int)
 
 const INPUT_LATENCY := 0.04
 const TRACE_SECONDS := 2.5
+## Seconds of notes to sing gone by without a voice before the lane says so (trouble): sooner when the
+## microphone sends nothing at all, later when it only hears a quiet room.
+const DEAD_AFTER := 1.5
+const UNHEARD_AFTER := 4.0
 
 var chart: VocalChart
 var judge: VocalJudge
@@ -35,6 +39,15 @@ var voice_at: float = -INF
 ## The song time until which the note under the now line counts as being hit (VocalLane lights it).
 var hitting_until: float = -INF
 var hitting_note: VocalChart.VNote
+## Seconds of notes to sing gone by since a voice was last heard.
+var unheard: float = 0.0
+## What the microphone sent over the run, for the log (mic_report).
+var _windows: int = 0
+var _dead_windows: int = 0
+var _heard_windows: int = 0
+var _voiced_windows: int = 0
+var _loudest_db: float = -120.0
+var _last_update: float = INF
 
 
 func setup(vocal_chart: VocalChart, difficulty: String, bot_name: String = "") -> VocalPart:
@@ -52,6 +65,13 @@ func reset(vocal_chart: VocalChart, difficulty: String) -> void:
 	voice_at = -INF
 	hitting_until = -INF
 	hitting_note = null
+	unheard = 0.0
+	_windows = 0
+	_dead_windows = 0
+	_heard_windows = 0
+	_voiced_windows = 0
+	_loudest_db = -120.0
+	_last_update = INF
 	if mic and mic.tracker:
 		mic.tracker.take_estimates()
 
@@ -79,6 +99,9 @@ func _exit_tree() -> void:
 
 ## Hears what the microphone took in since the last call and rates the phrases that ended, at song time `t`.
 func update(t: float) -> void:
+	if t > _last_update and chart.note_at(t) != null:
+		unheard += minf(t - _last_update, 0.25)
+	_last_update = t
 	_hear(t)
 	judge.update(t)
 	for index: int in judge.take_rated():
@@ -106,6 +129,28 @@ func listening() -> bool:
 	return mic != null and mic.status.begins_with("Listening")
 
 
+## What is wrong when no voice arrives, in a few words for the lane; "" when all is well.
+func trouble() -> String:
+	if mic == null:
+		return ""
+	if mic.silent() and (not mic.ever_heard() or unheard >= DEAD_AFTER):
+		return "MIC IS SILENT"
+	return "CAN'T HEAR YOU" if unheard >= UNHEARD_AFTER else ""
+
+
+## True while a voice is arriving, or was within the last second of notes.
+func heard() -> bool:
+	return unheard < 1.0 and _heard_windows > 0
+
+
+## One line for the log at the end of a run: what the microphone sent.
+func mic_report() -> String:
+	var n: float = maxf(1.0, float(_windows))
+	return "SING mic device=%s seconds=%.0f silent=%.0f%% heard=%.0f%% pitched=%.0f%% loudest=%.0f dB" % [AudioServer.input_device,
+			_windows * PitchTracker.HOP / maxf(1.0, mic.tracker.analysis_rate if mic and mic.tracker else 1.0),
+			100.0 * _dead_windows / n, 100.0 * _heard_windows / n, 100.0 * _voiced_windows / n, _loudest_db]
+
+
 func _hear(t: float) -> void:
 	var tracker: PitchTracker = mic.tracker if mic else null
 	if tracker == null:
@@ -118,6 +163,13 @@ func _hear(t: float) -> void:
 		level_db = e.level_db
 		var midi: float = e.midi if e.voiced else -1.0
 		judge.hear(at, midi, e.level_db > gate + 6.0, hop)
+		_windows += 1
+		_dead_windows += int(e.level_db <= -119.0)
+		_voiced_windows += int(e.voiced)
+		_loudest_db = maxf(_loudest_db, e.level_db)
+		if e.voiced or e.level_db > gate + 6.0:
+			_heard_windows += 1
+			unheard = 0.0
 		if e.voiced:
 			var target: int = chart.guide_pitch(at)
 			var on: bool = target > 0 and absf(PitchTracker.octave_free_distance(midi, float(target))) <= judge.tolerance

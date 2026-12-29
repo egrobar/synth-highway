@@ -55,6 +55,17 @@ YOUR SONG (X twice moves it to the Trash).
 - Check it: `.venv-pipeline/bin/python tools/importer/test_import.py <work dir>` imports a sung MP3 and
   a MIDI file with known notes, and scores the charts.
 
+## Battles: who can meet whom
+
+- **Online, by lobby code**: the browser version on WASD Engine, and since 2026-12-28 the installed game
+  too, when it is started with Play in the WASD Engine app's library. The app hands the game the player's
+  sign-in; opening the game's file directly signs nobody in, and the battle screen says so. Browser and
+  installed players on the same release can meet in one lobby.
+- **On the same network, by address**: any two installed copies, however they were started.
+
+A dev copy can't reach the real lobbies (only a release WASD Engine started gets a sign-in);
+`WASD_MULTIPLAYER_TEST` runs and `--battle-host` / `--battle-join` test everything after the connection.
+
 ## Sing (playable, 2026-12-10; over the drive since 2026-12-11)
 
 Rock Band-style vocals, **ticked on with V** on the route (the hints read `V SING ON`) or in a battle's
@@ -128,6 +139,8 @@ tools/godot.sh --always-on-top -- --bot=perfect --muted --song=county_line      
 tools/godot.sh --headless -s res://tests/test_vocal_judge.gd                            # Sing's rules
 tools/godot.sh --headless -s res://tests/test_pitch_tracker.gd                          # the mic's pitch tracker
 tools/godot.sh --headless res://tests/test_sing_switch.tscn                             # the V switch, and every vocal chart
+tools/godot.sh --headless -s res://tests/test_vocal_part.gd                             # a dead, quiet or live mic, as the lane tells it
+tools/godot.sh --headless -s res://tests/test_battle_net.gd                             # the address friends join at, and what an online failure says
 tools/godot.sh --headless -- --screen=sing --song=system_exe_i_miss_you --sing-bot=guide --quit-after-sing
 tools/godot.sh --headless -- --bot=perfect --song=system_exe_i_miss_you --sing --sing-bot=guide   # drive + sing
 ```

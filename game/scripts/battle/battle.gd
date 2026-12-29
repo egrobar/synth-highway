@@ -25,8 +25,9 @@ extends Node
 ## everyone's song plays at that speed, so the shared start moment still lines every racer up.
 ##
 ## Transports, as in No Refunds' net.gd:
-##   "wasd": a WASD Engine player-hosted lobby (WebRTC; the Web build, or a WASD test run).
-##   "lan":  ENet between desktop builds (WASD's desktop lobbies need the webrtc-native extension).
+##   "wasd": a WASD Engine player-hosted lobby (WebRTC): the Web build, a WASD test run, and since
+##           2026-12-28 the installed game when WASD Engine's game library started it (online_available).
+##   "lan":  ENet between desktop builds on one network, started any way at all.
 ## The host is peer 1 and decides the roster, the suggestions it accepts, the draw and the start.
 ## Nothing here is cheat-proof: each player scores their own run (a casual race among friends).
 
@@ -100,6 +101,10 @@ func _ready() -> void:
 	_hook_wasd()
 	auto = OS.get_environment("WASD_MULTIPLAYER_TEST") != ""
 	_adopt_page_origin.call_deferred()
+	if not OS.has_feature("web") and not OS.has_feature("editor"):
+		# For a player's log: which battles this installed copy has.
+		print("Battle: online %s" % ("on, signed in by WASD Engine" if online_available() else
+			("off, not started from WASD Engine's library" if online_needs_library() else "off, no WebRTC in this build")))
 
 
 func _process(delta: float) -> void:
@@ -114,8 +119,28 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- connecting
 
+## True when this copy can battle online with a code. In a browser WASD's game page signs the player in.
+## An installed copy (2026-12-28; until v24 it had only the LAN battles) needs two things: WASD's WebRTC
+## extension, which its desktop builds carry (addons/wasd_native), and a sign-in, which only WASD Engine's
+## game library gives it: Play there starts the game with the player's token, which the add-on reads as it
+## loads and renews for a week. Opening the game's file yourself signs nobody in (online_needs_library).
 func online_available() -> bool:
-	return _wasd() != null and (OS.has_feature("web") or OS.get_environment("WASD_MULTIPLAYER_TEST") != "")
+	if _wasd() == null:
+		return false
+	if OS.has_feature("web") or OS.get_environment("WASD_MULTIPLAYER_TEST") != "":
+		return true
+	return _native_webrtc() and bool(_wasd().is_signed_in())
+
+
+## An installed copy that could battle online but has no sign-in: its file was opened directly, or its
+## week-long sign-in ended. The battle screen says to start it from WASD Engine.
+func online_needs_library() -> bool:
+	return _wasd() != null and not online_available() and _native_webrtc()
+
+
+## Native builds have WebRTC only through an extension, which registers a subclass (the add-on's own test).
+func _native_webrtc() -> bool:
+	return not OS.has_feature("web") and not ClassDB.get_inheriters_from_class("WebRTCPeerConnectionExtension").is_empty()
 
 
 ## Browsers can't open UDP sockets; the Web build still has the ENet class, it just can't work.
@@ -146,6 +171,17 @@ const PLAYER_MESSAGES := {
 	"busy": "Still connecting: give it a moment.",
 	"signal_failed": "Can't reach WASD's lobby service right now. Press %s to try again in a moment.",
 	"connection_failed": "Couldn't connect. A strict network or firewall may be blocking it. Press %s to try again.",
+}
+## The same failures in an installed copy, which has no page to sign in on or reload: WASD Engine's game
+## library is what signs it in.
+const _FROM_LIBRARY := "To battle online, start Synth Highway from your library in the WASD Engine app."
+const INSTALLED_MESSAGES := {
+	"signed_out": _FROM_LIBRARY,
+	"sign_in_unavailable": _FROM_LIBRARY,
+	"no_game_id": _FROM_LIBRARY,
+	"sign_in_expired": "Your WASD sign-in ran out. Close the game and start it from WASD Engine again.",
+	"invalid_token": "WASD sign-in didn't work. Close the game and start it from WASD Engine again.",
+	"webrtc_unavailable": "Online battles don't work in this copy. Play them in the browser version on WASD Engine.",
 }
 
 
@@ -231,6 +267,8 @@ static func is_wasd_site(origin: String) -> bool:
 ## keeps the add-on's own text unless that text is talking to a developer.
 static func player_message(result: Dictionary, again: String) -> String:
 	var code: String = str(result.get("error", ""))
+	if not OS.has_feature("web") and INSTALLED_MESSAGES.has(code):
+		return INSTALLED_MESSAGES[code]
 	if PLAYER_MESSAGES.has(code):
 		var text: String = PLAYER_MESSAGES[code]
 		return text % again if text.contains("%s") else text
@@ -269,6 +307,7 @@ func host_lan(port: int = PORT) -> Error:
 	var err: Error = peer.call("create_server", port, MAX_PLAYERS - 1)
 	if err != OK:
 		return err
+	_scene().server_relay = true
 	multiplayer.multiplayer_peer = peer
 	transport = "lan"
 	var addresses: PackedStringArray = lan_addresses()
@@ -284,6 +323,7 @@ func join_lan(address: String, port: int = PORT) -> Error:
 	var err: Error = peer.call("create_client", address.strip_edges(), port)
 	if err != OK:
 		return err
+	_scene().server_relay = true
 	multiplayer.multiplayer_peer = peer
 	transport = "lan"
 	lobby_code = address.strip_edges()
@@ -304,13 +344,24 @@ func leave() -> void:
 ## This machine's addresses a friend on the same network can join, Wi-Fi and Ethernet first
 ## (No Refunds' net.gd: virtual adapters and loopback can't be reached from another machine).
 func lan_addresses() -> PackedStringArray:
+	return rank_addresses(IP.get_local_interfaces())
+
+
+## The adapter's "friendly" name is the one to go by: on Windows "name" is a GUID, so until 2026-12-28 no
+## virtual adapter was ever skipped there, and a PC with WSL or Hyper-V told friends to join at its virtual
+## switch's 172.x address, which no other machine can reach. (Elsewhere the two names are the same.)
+static func rank_addresses(interfaces: Array) -> PackedStringArray:
 	var ranked: Array = []
-	for iface: Dictionary in IP.get_local_interfaces():
-		var n: String = str(iface["name"]).to_lower()
-		if n.begins_with("lo") or n.begins_with("bridge") or n.begins_with("utun") or n.begins_with("docker") \
-				or n.begins_with("veth") or n.begins_with("vmnet") or n.begins_with("vbox") or n.begins_with("virbr"):
+	for iface: Dictionary in interfaces:
+		var n: String = str(iface.get("friendly", "")).to_lower()
+		if n.is_empty():
+			n = str(iface["name"]).to_lower()
+		var skip: bool = false
+		for start: String in ["lo", "bridge", "utun", "docker", "veth", "vmnet", "vbox", "virbr", "vmware", "virtualbox"]:
+			skip = skip or n.begins_with(start)
+		if skip:
 			continue
-		var rank: int = 0 if (n.begins_with("en") or n.begins_with("wl") or n.begins_with("eth")) else 1
+		var rank: int = 0 if (n.begins_with("en") or n.begins_with("wl") or n.begins_with("eth") or n.begins_with("wi-fi")) else 1
 		for a: String in iface["addresses"]:
 			var p: PackedStringArray = a.split(".")
 			if p.size() == 4 and a.is_valid_ip_address() and (int(p[0]) == 10 or (int(p[0]) == 192 and int(p[1]) == 168) \
@@ -330,6 +381,23 @@ func _wasd() -> Node:
 
 func _online() -> bool:
 	return multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+
+
+func _scene() -> SceneMultiplayer:
+	return multiplayer as SceneMultiplayer
+
+
+## In a WASD lobby a joiner's messages reach the host only: the add-on turns Godot's relay between peers off
+## (its _install_peer), which this game's any_peer RPCs counted on. So with three or four in a battle the
+## joiners saw each other stand still at 0, items between them never landed, and their final standings
+## never came (found 2026-12-28, in the browser too; with two players there is no other joiner). The host
+## passes on what it has checked: `method` is an authority RPC whose first argument is the peer it came from.
+func _pass_on(method: StringName, from: int, args: Array) -> void:
+	if from == 1 or not is_host() or not _online() or _scene().server_relay:
+		return
+	for id: int in multiplayer.get_peers():
+		if id != from:
+			callv(&"rpc_id", [id, method, from] + args)
 
 
 func _hook_wasd() -> void:
@@ -397,6 +465,16 @@ func _reset() -> void:
 
 
 func _on_peer_disconnected(id: int) -> void:
+	_pass_on(&"_left_from", id, [])
+	_peer_left(id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _left_from(id: int) -> void:
+	_peer_left(id)
+
+
+func _peer_left(id: int) -> void:
 	if is_host() and roster.has(id):
 		roster.erase(id)
 		_push_lobby()
@@ -602,6 +680,16 @@ func report(score: int, combo: int, fuel: float, hits: int, misses: int, progres
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _state(packed: PackedInt32Array) -> void:
 	var id: int = multiplayer.get_remote_sender_id()
+	_pass_on(&"_state_from", id, [packed])
+	_take_state(id, packed)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _state_from(id: int, packed: PackedInt32Array) -> void:
+	_take_state(id, packed)
+
+
+func _take_state(id: int, packed: PackedInt32Array) -> void:
 	if phase != Phase.RACING or not live.has(id) or packed.size() < 9:
 		return
 	var entry: Dictionary = live[id]
@@ -639,7 +727,14 @@ func _item(from: int, to: int, item: String) -> void:
 	# Only a racer's own game sends its items, at racers in this race.
 	if sender != from or phase != Phase.RACING or not live.has(from) or not live.has(to) or not BattleItems.ITEMS.has(item):
 		return
+	_pass_on(&"_item_from", from, [to, item])
 	item_sent.emit(from, to, item)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _item_from(from: int, to: int, item: String) -> void:
+	if phase == Phase.RACING and live.has(from) and live.has(to) and BattleItems.ITEMS.has(item):
+		item_sent.emit(from, to, item)
 
 
 ## This player's Shield took `from`'s attack: everyone hears it was blocked.
@@ -657,7 +752,14 @@ func _blocked(from: int, to: int, item: String) -> void:
 		sender = me()
 	if sender != to or phase != Phase.RACING:
 		return
+	_pass_on(&"_blocked_from", to, [from, item])
 	item_blocked.emit(from, to, item)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _blocked_from(to: int, from: int, item: String) -> void:
+	if phase == Phase.RACING:
+		item_blocked.emit(from, to, item)
 
 
 ## Host: end the song for everyone now. Each racer's game stops its run and files its numbers as usual.
@@ -723,7 +825,15 @@ func finish(result: Dictionary) -> void:
 @rpc("any_peer", "call_local", "reliable")
 func _finished(numbers: Dictionary) -> void:
 	var id: int = multiplayer.get_remote_sender_id()
-	_file_result(id if id != 0 else me(), numbers)
+	if id == 0:
+		id = me()
+	_pass_on(&"_finished_from", id, [numbers])
+	_file_result(id, numbers)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _finished_from(id: int, numbers: Dictionary) -> void:
+	_file_result(id, numbers)
 
 
 func _file_result(id: int, numbers: Dictionary) -> void:

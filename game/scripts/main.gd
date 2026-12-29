@@ -62,6 +62,8 @@ extends Node
 ##   --save=NAME            keep progress in user://NAME instead of the player's save.json (tests)
 ##   --battle-host | --battle-join=ADDRESS  [--battle-port=N] [--battle-name=NAME]
 ##                          open the battle lobby on the LAN (desktop; two windows on one computer)
+##   --battle-online | --battle-online=CODE   H, or J and that code, on the battle screen (an installed
+##       copy needs WASD Engine's sign-in for it: Battle.online_available)
 ##   --battle-auto[=PLAYERS] [--battle-song=<id>] [--battle-bot=perfect|tapper|sloppy]
 ##                          suggest a song by itself, and as host draw once PLAYERS (2) are in;
 ##                          a bot plays the race. A WASD multiplayer test run does this on its own.
@@ -264,6 +266,9 @@ func _ready() -> void:
 			_battle_message = "Couldn't open the battle on port %d (error %d)." % [port, err]
 		_show_battle()
 		return
+	if _options.has("battle-online"):
+		_battle_online_auto(str(_options["battle-online"]) if _options["battle-online"] is String else "")
+		return
 	match str(_options.get("screen", "title")):
 		"mic":
 			_show_mic_test()
@@ -277,6 +282,8 @@ func _ready() -> void:
 			_show_route()
 		"map":
 			_show_map(_show_title)
+		"battle":
+			_open_battle(_show_title)
 		"battle-join":
 			# The join box as a signed-in player sees it, without signing in: for checking paste in a
 			# browser served from this machine (a local page can't reach WASD's sign-in).
@@ -692,6 +699,8 @@ func _title_model() -> Dictionary:
 		battle_status = "You're in a battle: back to the lobby."
 	elif Battle.online_available():
 		battle_status = "Online: friends join with your code."
+	elif Battle.online_needs_library():
+		battle_status = "Same Wi-Fi. For online, start from WASD Engine."
 	elif Battle.lan_available():
 		battle_status = "Same Wi-Fi: friends join by address."
 	return {
@@ -1777,7 +1786,8 @@ func _present_battle() -> void:
 	match Battle.phase:
 		Battle.Phase.NONE:
 			_battle_screen.present({"kind": "connect", "online": Battle.online_available(), "lan": Battle.lan_available(),
-				"input": _battle_input, "busy": _battle_busy, "message": _battle_message})
+				"input": _battle_input, "busy": _battle_busy, "message": _battle_message,
+				"library_note": Battle.INSTALLED_MESSAGES["signed_out"] if Battle.online_needs_library() else ""})
 		Battle.Phase.LOBBY:
 			_battle_screen.present(_battle_lobby_model())
 		_:
@@ -1850,13 +1860,17 @@ func _battle_key(code: Key) -> void:
 		Battle.Phase.NONE:
 			if _battle_busy:
 				return
-			var can: bool = Battle.online_available() or Battle.lan_available()
-			if code == KEY_H and can:
+			# The installed game started from WASD Engine has both kinds: H and J online, N and A on this
+			# network. With only one kind, H and J are that one's.
+			var online: bool = Battle.online_available()
+			var can: bool = online or Battle.lan_available()
+			var both: bool = online and Battle.lan_available()
+			if (code == KEY_H and can) or (code == KEY_N and both):
 				_click()
-				_battle_host()
-			elif code == KEY_J and can:
+				_battle_host(not online or code == KEY_N)
+			elif (code == KEY_J and can) or (code == KEY_A and both):
 				_click()
-				_battle_open_join()
+				_battle_open_join(not online or code == KEY_A)
 			elif code == KEY_ESCAPE:
 				_click()
 				_battle_message = ""
@@ -1905,12 +1919,12 @@ func _battle_key(code: Key) -> void:
 
 func _on_battle_action(action: String, arg: Variant) -> void:
 	match action:
-		"host":
+		"host", "host_lan":
 			if not _battle_busy:
-				_battle_host()
-		"join":
+				_battle_host(action == "host_lan")
+		"join", "join_lan":
 			if not _battle_busy:
-				_battle_open_join()
+				_battle_open_join(action == "join_lan")
 		"submit":
 			if not _battle_busy:
 				_battle_join(str(arg))
@@ -1948,10 +1962,10 @@ func _step_battle_practice() -> void:
 
 ## J or the Join card: the box for the lobby code (online) or the host's address (LAN). Online, the
 ## player signs in to WASD now, from this press, so a sign-in problem shows before they type a code.
-func _battle_open_join() -> void:
-	_battle_input = "code" if Battle.online_available() else "address"
+func _battle_open_join(lan: bool) -> void:
+	_battle_input = "address" if lan else "code"
 	_battle_message = ""
-	if not Battle.online_available():
+	if lan:
 		_present_battle()
 		return
 	_battle_busy = true
@@ -1966,16 +1980,17 @@ func _battle_open_join() -> void:
 		_present_battle()
 
 
-func _battle_host() -> void:
+func _battle_host(lan: bool) -> void:
 	_battle_message = ""
-	if Battle.online_available():
+	_battle_input = ""
+	if not lan:
 		_battle_busy = true
 		_battle_message = "Signing in with WASD Engine and opening a lobby..."
 		_present_battle()
 		var result: Dictionary = await Battle.host_online()
 		_battle_busy = false
 		_battle_message = "" if result.get("ok", false) else str(result.get("message", "Couldn't open a lobby."))
-	elif Battle.lan_available():
+	else:
 		var err: Error = Battle.host_lan(int(_options.get("battle-port", Battle.PORT)))
 		if err != OK:
 			_battle_message = "Couldn't open a battle on this network (error %d). Is one already open on this computer?" % err
@@ -1983,9 +1998,22 @@ func _battle_host() -> void:
 		_present_battle()
 
 
+## --battle-online: the keys a player presses to host online, or to join with `code`.
+func _battle_online_auto(code: String) -> void:
+	_show_battle()
+	await get_tree().process_frame
+	_battle_key(KEY_H if code.is_empty() else KEY_J)
+	while _battle_busy:
+		await get_tree().process_frame
+	if not code.is_empty() and _battle_input == "code":
+		await _battle_join(code)
+	print("BATTLE_EVENT ", JSON.stringify({"event": "online", "transport": Battle.transport, "code": Battle.lobby_code,
+		"message": _battle_message}))
+
+
 func _battle_join(text: String) -> void:
 	text = text.strip_edges()
-	if Battle.online_available():
+	if _battle_input == "code":
 		if text.length() != 6:
 			_battle_message = "A lobby code has six letters."
 			_present_battle()

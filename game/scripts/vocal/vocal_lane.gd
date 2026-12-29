@@ -13,7 +13,7 @@ extends Control
 ## notes"):
 ##   notes   neon tubes, coloured by pitch (low pink, violet, high cyan), with a glow, a highlight
 ##           and a bright head; a slide joins notes sung in one breath; a ring flares on the now line
-##           as each arrives; the part sung on pitch fills gold, and sparks fly while you hold it;
+##           as your voice lands on each; the part sung on pitch fills gold, and sparks fly while you hold it;
 ##           sung notes stay lit, missed ones go grey
 ##   lyrics  each word rides under its note (two rows, so close words don't collide); the word
 ##           being sung pops out big on the now line. Under the lane (show_lines) the current line
@@ -24,7 +24,11 @@ extends Control
 ## glass with neon edges that fades out at both ends, beat lines scroll with the song, a spotlight
 ## marks where you sing, notes get a rim and a shadow, the past dims away to the left, words carry an
 ## outline, and the word being sung sits in a glowing pill with a bar sweeping through it as you hold
-## it. A drive moves the now line toward the middle (now_frac), over the road, so the eye travels less.
+## it.
+## Only a voice makes it answer (2026-12-27, Evan with a dead mic: "the singing bar doesnt seem to be
+## responding to my voice input its just moving with the notes"): green words, rings and sparks mean you
+## hit it, the brackets dim while nobody is heard, and VocalPart.trouble() fills the corner badge.
+## A drive moves the now line toward the middle (now_frac), over the road, so the eye travels less.
 
 const NOW_X := 0.2
 const SECONDS_AHEAD := 4.0
@@ -74,7 +78,7 @@ var seconds_ahead: float = SECONDS_AHEAD
 var _popups: Array[Dictionary] = []
 var _sparks: Array[Dictionary] = []
 var _flares: Array[Dictionary] = []
-var _next_arrival: int = 0
+var _flared: VocalChart.VNote
 var _last_now: float = -INF
 var _words: Array[Dictionary] = []
 var _words_for: VocalChart
@@ -109,7 +113,7 @@ func clear_effects() -> void:
 	_popups.clear()
 	_sparks.clear()
 	_flares.clear()
-	_next_arrival = 0
+	_flared = null
 	_last_now = -INF
 	_line_index = -1
 	_view_low = NAN
@@ -128,7 +132,7 @@ func _process(delta: float) -> void:
 		return
 	var now: float = _now()
 	_glide_window(now, delta)
-	_tick_arrivals(now)
+	_tick_flares(now)
 	_tick_sparks(now, delta)
 
 
@@ -210,16 +214,11 @@ func _hue(note: VocalChart.VNote) -> Color:
 
 # --- Effects in flight ------------------------------------------------------------------------
 
-func _tick_arrivals(now: float) -> void:
-	var notes: Array[VocalChart.VNote] = part.chart.notes
-	if now < _last_now - 0.5:
-		_next_arrival = 0  # the song started over
-	while _next_arrival < notes.size() and notes[_next_arrival].t <= now:
-		var note: VocalChart.VNote = notes[_next_arrival]
-		# Only what arrives while drawing: not the whole song at once after a seek.
-		if note.t > now - 0.25:
-			_flares.append({"y": _note_y(note), "color": _hue(note), "born": now})
-		_next_arrival += 1
+## A ring as the voice lands on a note, once for each.
+func _tick_flares(now: float) -> void:
+	if part.hitting(now) and part.hitting_note != _flared:
+		_flared = part.hitting_note
+		_flares.append({"y": _note_y(_flared), "color": _hue(_flared), "born": now})
 	_last_now = now
 	while not _flares.is_empty() and now - float(_flares[0]["born"]) > 0.45:
 		_flares.pop_front()
@@ -429,8 +428,9 @@ func _draw_now_line(now: float) -> void:
 			var bx: float = x + side * 10.0
 			var bracket := PackedVector2Array([Vector2(bx + side * 5.0, y - h), Vector2(bx, y - h), Vector2(bx, y + h),
 					Vector2(bx + side * 5.0, y + h)])
-			draw_polyline(bracket, Color(Ui.ACCENT, 0.25 + 0.2 * pulse), 6.0)
-			draw_polyline(bracket, Color(1, 1, 1, 0.7 + 0.3 * pulse), 2.0)
+			var live: float = 1.0 if part.heard() else 0.35
+			draw_polyline(bracket, Color(Ui.ACCENT, (0.25 + 0.2 * pulse) * live), 6.0)
+			draw_polyline(bracket, Color(1, 1, 1, (0.7 + 0.3 * pulse) * live), 2.0)
 
 
 func _draw_voice(now: float) -> void:
@@ -505,9 +505,13 @@ func _draw_popups(display: Font) -> void:
 	_popups = keep
 
 
-## The drive's corner badge: a mic that lights while you're heard, the multiplier, the mic's level, and
-## the mic's trouble under it when it has any.
+## The drive's corner badge: a mic that lights while you're heard, the multiplier and the mic's level; or,
+## when no voice arrives, what is wrong, in red, with the mic crossed out.
 func _draw_corner(body: Font, display: Font) -> void:
+	var trouble: String = part.trouble()
+	if trouble != "":
+		_draw_trouble(trouble, display)
+		return
 	var mult: int = part.judge.multiplier
 	var hot: bool = mult > 1
 	var heard: bool = part.voice > 0.0
@@ -539,6 +543,24 @@ func _draw_corner(body: Font, display: Font) -> void:
 		draw_string_outline(body, Vector2(box.position.x, y), part.status(), HORIZONTAL_ALIGNMENT_LEFT, lane.size.x * 0.4, 15, 4,
 				Color(0, 0, 0, 0.7))
 		draw_string(body, Vector2(box.position.x, y), part.status(), HORIZONTAL_ALIGNMENT_LEFT, lane.size.x * 0.4, 15, Ui.WARM)
+
+
+func _draw_trouble(text: String, display: Font) -> void:
+	var width: float = display.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+	var box := Rect2(lane.position.x + 10.0, lane.position.y + 9.0, width + 62.0, 42.0)
+	var beat: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+	_badge.bg_color = Color(0.55 + 0.12 * beat, 0.06, 0.08, 0.94)
+	_badge.border_color = Color(1.0, 0.55, 0.5, 0.95)
+	draw_style_box(_badge, box)
+	var mic := Vector2(box.position.x + 24.0, box.get_center().y - 2.0)
+	draw_circle(mic + Vector2(0, -5), 5.0, Color.WHITE)
+	draw_circle(mic + Vector2(0, 1), 5.0, Color.WHITE)
+	draw_rect(Rect2(mic.x - 5.0, mic.y - 5.0, 10.0, 6.0), Color.WHITE)
+	draw_arc(mic + Vector2(0, 1), 8.5, 0.0, PI, 12, Color.WHITE, 2.0, true)
+	draw_line(mic + Vector2(0, 9.5), mic + Vector2(0, 14), Color.WHITE, 2.0)
+	draw_line(mic + Vector2(-12, -12), mic + Vector2(12, 15), _badge.bg_color, 7.0)
+	draw_line(mic + Vector2(-12, -12), mic + Vector2(12, 15), Color.WHITE, 2.5, true)
+	draw_string(display, Vector2(box.position.x + 46.0, box.get_center().y + 9.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color.WHITE)
 
 
 ## A rounded bar: a rectangle with half-circle ends.
@@ -680,11 +702,12 @@ func _draw_strip(now: float, display: Font) -> void:
 		var x: float = maxf(lane.position.x + 4.0, x_of(float(popped["at"]), now) - width * 0.15 * popped_amount)
 		var base_y: float = area.end.y + row_h * (float(popped["row"]) + 1.0) - 6.0
 		var y: float = lerpf(base_y, area.end.y + strip_h * 0.5 + size * 0.36, popped_amount)
-		var color: Color = TALK if bool(popped["talk"]) else Color.WHITE.lerp(GREEN, popped_amount)
+		var hit: bool = part.hitting_until >= float(popped["t"])
+		var color: Color = Color.WHITE.lerp(GREEN, popped_amount) if hit else (TALK if bool(popped["talk"]) else Color.WHITE)
 		# A glowing pill behind it, so the words it covers don't read through, with a bar along its foot
 		# sweeping through as the word is held.
 		var plate := Rect2(x - 10.0, y - size * 0.86, width + 20.0, size * 1.22)
-		var glow: Color = TALK if bool(popped["talk"]) else GREEN
+		var glow: Color = GREEN if hit else (TALK if bool(popped["talk"]) else Color(0.7, 0.72, 0.8))
 		_pill.bg_color = Color(0.015, 0.02, 0.05, 0.9 * popped_amount)
 		_pill.border_color = Color(glow, 0.8 * popped_amount)
 		_pill.shadow_color = Color(glow, 0.3 * popped_amount)
@@ -786,7 +809,8 @@ func _draw_line_words(phrase: VocalChart.Phrase, now: float, center: Vector2, fo
 		var size: int = popped_size
 		var width: float = popped_width
 		var px: float = popped_x + float(popped["width"]) * 0.5 - width * 0.5
-		var color: Color = TALK if bool(popped["talk"]) else Color.WHITE.lerp(GREEN, popped_amount)
+		var hit: bool = part.hitting_until >= float(popped["t"])
+		var color: Color = Color.WHITE.lerp(GREEN, popped_amount) if hit else (TALK if bool(popped["talk"]) else Color.WHITE)
 		color.a *= alpha
 		draw_string_outline(font, Vector2(px, center.y + size * 0.12), str(popped["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, size, 10,
 				Color(0, 0, 0, 0.7 * alpha))
